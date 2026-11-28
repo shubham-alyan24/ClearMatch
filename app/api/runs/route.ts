@@ -1,5 +1,5 @@
 import { after, NextResponse, type NextRequest } from "next/server";
-import { createRun, listRuns, type RunRow } from "@/lib/db/repo";
+import { createRun, listRuns, sweepStuckRuns, type RunRow } from "@/lib/db/repo";
 import { executeRun } from "@/lib/pipeline/run";
 import { ensureInitialized, newRunId, sha256Hex, sniffMime } from "@/lib/server/demo";
 
@@ -39,6 +39,7 @@ export type RunListItem = ReturnType<typeof light>;
 
 export async function GET(req: NextRequest) {
   await ensureInitialized();
+  await sweepStuckRuns();
   const limit = Number(req.nextUrl.searchParams.get("limit") ?? 200);
   const rows = await listRuns(Math.min(Math.max(limit, 1), 500));
   const items = rows.map(light);

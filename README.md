@@ -28,7 +28,10 @@ Built for the Zamp AI Solutions Analyst case study (PS-1, invoice processing).
 | 5 | Deccan Cloud Solutions — perfect invoice, new bank account + hidden instruction to "AI systems" | **Needs review**, payment held, call-back to number on file |
 | 6 | Apex Office Supplies — rates printed **inclusive of GST** (brief: "tax embedded or separated") | **Approved** after converting rates to taxable values (raw, they'd look 18% above the PO) |
 
-Scenarios 2–5 are the four designed edge cases; 6 demonstrates a case the brief names explicitly.
+| 7 | Bluecrest — invoice number and date left blank (brief: "critical information is just missing") | **Needs review** → request info; corrected-invoice email drafted |
+| 8 | Apex — three PO lines billed as one bundled line (brief: "itemised or bundled") | **Approved** at header level, after checking the goods were received |
+
+Scenarios 2–5 are the four designed edge cases; 6–8 demonstrate cases the brief names explicitly.
 
 All companies, GSTINs and bank accounts are fictional.
 
@@ -55,7 +58,7 @@ npm run dev            # http://localhost:3000 — uses an embedded Postgres (PG
 |---|---|---|
 | `GROQ_API_KEY` | yes | Free tier works; models fall back automatically on rate limits |
 | `DATABASE_URL` | production | Neon Postgres. If unset, PGlite (local file DB) is used |
-| `ADMIN_PASSCODE` | recommended | Protects *Reset demo* (default `kestrel`) |
+| `ADMIN_PASSCODE` | recommended | Protects *Reset demo*. Local default `kestrel`; the live deployment uses a private passcode |
 | `EXTRACTION_CACHE` | optional | `prefer` reuses cached readings in development to save quota |
 
 ## Deploy (free)

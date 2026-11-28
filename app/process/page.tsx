@@ -25,6 +25,20 @@ const TAG_STYLE: Record<string, string> = {
   "Happy path": "bg-good-wash text-good-text",
 };
 
+const fromBrief = (s: SampleInvoice) => s.tag.startsWith("From the brief");
+const SECTIONS = [
+  {
+    title: "Demo inbox",
+    text: "The happy path and four edge cases — situations where the process has to behave differently, each for a different reason.",
+    items: DEMO_SAMPLES.filter((s) => !fromBrief(s)),
+  },
+  {
+    title: "More cases named in the brief",
+    text: "GST-inclusive prices, missing invoice details and bundled line items — each handled by its own rule.",
+    items: DEMO_SAMPLES.filter(fromBrief),
+  },
+];
+
 export default function ProcessPage() {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
@@ -96,14 +110,14 @@ export default function ProcessPage() {
         />
       </div>
 
-      <div className="mt-9 flex items-end justify-between gap-4">
-        <div>
-          <h2 className="text-lg font-semibold">Demo inbox</h2>
-          <p className="text-sm text-muted-foreground">Invoices waiting in the AP inbox. Each one tests a different situation an AP team meets every month.</p>
-        </div>
+      {SECTIONS.map((section) => (
+        <section key={section.title}>
+      <div className="mt-9">
+        <h2 className="text-lg font-semibold">{section.title}</h2>
+        <p className="text-sm text-muted-foreground">{section.text}</p>
       </div>
       <div className="mt-3 grid gap-3 md:grid-cols-2">
-        {DEMO_SAMPLES.map((s) => {
+        {section.items.map((s) => {
           const t = computeInvoiceTotals(s.lines, s.taxMode, s.roundOff);
           return (
             <div key={s.id} className="flex flex-col rounded-xl border bg-card p-4">
@@ -130,6 +144,8 @@ export default function ProcessPage() {
           );
         })}
       </div>
+        </section>
+      ))}
 
       <details className="mt-6 rounded-xl border bg-card px-4 py-3">
         <summary className="cursor-pointer text-sm font-medium">Already-processed invoices (history in the dashboard)</summary>

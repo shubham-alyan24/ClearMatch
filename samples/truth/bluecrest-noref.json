@@ -1,0 +1,36 @@
+{
+  "vendor_name": "Bluecrest Furniture Works",
+  "vendor_gstin": "27AAHFB6624L1Z7",
+  "vendor_address": "Plot B-14, MIDC Bhosari, Pune, Maharashtra 411026",
+  "buyer_name": "Kestrel Living Pvt Ltd",
+  "buyer_gstin": "29AAJCK4821M1Z1",
+  "invoice_number": null,
+  "invoice_date": null,
+  "due_date": null,
+  "po_reference": "PO-2026-0168",
+  "service_period": null,
+  "currency": "INR",
+  "line_items": [
+    {
+      "description": "Conference table, 12-seater, walnut finish",
+      "hsn_sac": "9403",
+      "quantity": 1,
+      "unit": "nos",
+      "unit_price": 86000,
+      "amount": 86000,
+      "tax_rate": 18
+    }
+  ],
+  "subtotal": 86000,
+  "cgst": null,
+  "sgst": null,
+  "igst": 15480,
+  "round_off": null,
+  "total": 101480,
+  "amounts_include_tax": false,
+  "bank_account_name": "BLUECREST FURNITURE WORKS",
+  "bank_account_number": "000405112233",
+  "bank_ifsc": "ICIC0000004",
+  "bank_name": "ICICI Bank",
+  "notes": null
+}

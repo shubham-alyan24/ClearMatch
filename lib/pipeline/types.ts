@@ -52,6 +52,8 @@ export interface LineMatch {
   poUnitPrice: number | null;
   poTaxRate: number | null;
   billedBefore: number;
+  /** Quantity reserved by other invoices still waiting in review. */
+  pendingBefore: number;
   remainingBefore: number | null;
   received: number | null;
   variancePct: number | null;

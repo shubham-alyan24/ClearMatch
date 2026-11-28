@@ -154,14 +154,19 @@ export interface LedgerPlan {
   consumption: PoConsumption[];
 }
 
-/** What gets written to the AP ledger for this decision (consumption only once approved). */
+/**
+ * What gets written to the AP ledger for this decision. Approved invoices consume PO quantity; invoices
+ * routed for review RESERVE it (only against a PO the vendor cited or a reviewer confirmed — never a
+ * merely suggested one). Rejected invoices hold nothing.
+ */
 export function planLedger(ctx: RunContext, approved: boolean, nowIso: string): LedgerPlan {
   const ex = ctx.extracted!;
   const decision = ctx.decision!;
   const id = `INV-${ctx.runId}`;
   const tax = round2((ex.cgst ?? 0) + (ex.sgst ?? 0) + (ex.igst ?? 0));
   const consumption: PoConsumption[] = [];
-  if (approved && ctx.po) {
+  const reserve = !approved && decision.decision === "NEEDS_REVIEW" && ctx.poSource !== "inferred";
+  if ((approved || reserve) && ctx.po) {
     if (ctx.lineMatches?.length) {
       for (const lm of ctx.lineMatches) {
         if (lm.poLineNo === null || lm.qty === null) continue;
@@ -169,8 +174,11 @@ export function planLedger(ctx: RunContext, approved: boolean, nowIso: string): 
       }
     } else {
       // header-level (bundled) match consumes what is left on each PO line
+      const liveInvoices = new Set(ctx.ref.ledger.filter((i) => i.status !== "rejected" && i.runId !== ctx.runId).map((i) => i.id));
       for (const pl of ctx.ref.poLines.filter((l) => l.poNumber === ctx.po!.poNumber)) {
-        const billed = ctx.ref.consumption.filter((c) => c.poNumber === pl.poNumber && c.lineNo === pl.lineNo).reduce((s, c) => s + c.qty, 0);
+        const billed = ctx.ref.consumption
+          .filter((c) => c.poNumber === pl.poNumber && c.lineNo === pl.lineNo && liveInvoices.has(c.invoiceId))
+          .reduce((s, c) => s + c.qty, 0);
         const left = pl.qty - billed;
         if (left > 0) consumption.push({ invoiceId: id, poNumber: pl.poNumber, lineNo: pl.lineNo, qty: left, amount: round2(left * pl.unitPrice) });
       }

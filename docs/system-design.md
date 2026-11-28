@@ -65,7 +65,14 @@ Browser (Next.js UI) ──upload──► POST /api/runs ─► store file, cre
 
 Every run also shows what a **basic 3-check automation** (PO exists · total within PO · new number) would have done: it auto-pays #1, #2, #4 and #5.
 
-## 7. Trade-offs I made deliberately
+## 7. Safety nets around money
+
+- **Budget reservation:** an invoice waiting in review reserves its quantity on the PO (only against a PO the vendor cited or a reviewer confirmed, never a merely suggested one); rejecting it releases the budget. Two pending invoices cannot both claim the same balance.
+- **Re-check before posting:** right before an approval is written, the PO-balance and duplicate rules run again against the ledger as it is now. If another invoice used the balance in the meantime, the invoice is held instead of posted. True serialisation would need a database lock; this narrows the window to milliseconds.
+- **Reviewer overrides are explicit:** approving something that exceeds what is left on the PO is refused unless the reviewer confirms, and the override is recorded in the audit trail.
+- **Stuck runs:** a run with no activity for 6 minutes (for example, the server hit its time limit) is handed to a person with a Retry button. A run that did not finish can never be approved.
+
+## 8. Trade-offs I made deliberately
 
 - **Polling over websockets/SSE:** robust on serverless, survives refresh; 600 ms is "live" for a human.
 - **Rules in code, not in the LLM:** explainable to an auditor and a non-technical buyer; testable (golden tests run every scenario without AI).
@@ -73,11 +80,11 @@ Every run also shows what a **basic 3-check automation** (PO exists · total wit
 - **India/GST context:** gives real deterministic checks (GSTIN check digit, intra/inter-state tax type). The engine is jurisdiction-pluggable.
 - **Scope cuts:** no email ingestion (one webhook away), no ERP write-back, no multi-currency, one invoice per file.
 
-## 8. What I'd build next
+## 9. What I'd build next
 
 Email-in (forward-to address), ERP/accounting export (payment file using master bank details only), approval matrix by amount, credit-note matching, vendor-specific learned layouts, per-tenant policy editor, GST portal / IRN verification, MSME 45-day payment rule.
 
-## 9. Proof it works
+## 10. Proof it works
 
-- `npm test` — 22 tests incl. the golden replay of all 11 invoices.
-- `npm run eval` — all 5 demo scenarios pass end-to-end with real AI; extraction 65/65 key fields correct.
+- `npm test` — 28 tests, including the golden replay of all 14 invoices and the budget-reservation behaviour.
+- `npm run eval` — all 8 inbox scenarios pass end-to-end with real AI; extraction 104/104 key fields correct.

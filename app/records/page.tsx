@@ -44,6 +44,10 @@ export default function RecordsPage() {
     (data?.consumption ?? [])
       .filter((c) => c.poNumber === po && c.lineNo === line && data?.ledger.find((i) => i.id === c.invoiceId)?.status === "approved")
       .reduce((s, c) => s + c.qty, 0);
+  const pending = (po: string, line: number) =>
+    (data?.consumption ?? [])
+      .filter((c) => c.poNumber === po && c.lineNo === line && data?.ledger.find((i) => i.id === c.invoiceId)?.status === "in_review")
+      .reduce((s, c) => s + c.qty, 0);
   const received = (po: string, line: number) => (data?.receipts ?? []).filter((r) => r.poNumber === po && r.lineNo === line).reduce((s, r) => s + r.qtyReceived, 0);
   const vendorName = (id: string) => data?.vendors.find((v) => v.id === id)?.legalName ?? id.replace(/^GSTIN:/, "Unknown · ");
 
@@ -85,19 +89,23 @@ export default function RecordsPage() {
                   <tbody className="tabular">
                     {data.poLines.filter((l) => l.poNumber === po.poNumber).map((l) => {
                       const b = billed(po.poNumber, l.lineNo);
+                      const p = pending(po.poNumber, l.lineNo);
                       const rcv = received(po.poNumber, l.lineNo);
                       const pct = Math.min(100, (b / l.qty) * 100);
+                      const pPct = Math.max(0, Math.min(100 - pct, (p / l.qty) * 100));
                       return (
                         <tr key={l.lineNo} className="border-b last:border-0">
                           <td className={td}>{l.lineNo}</td>
                           <td className={td}>{l.description} <span className="font-mono text-[11px] text-muted-foreground">{l.hsnSac}</span></td>
                           <td className={cn(td, "text-right")}>{formatINR(l.unitPrice)}</td>
                           <td className={td}>
-                            <div className="h-2 overflow-hidden rounded-full bg-primary/10">
-                              <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
+                            <div className="flex h-2 gap-0.5 overflow-hidden rounded-full bg-primary/10">
+                              {pct > 0 && <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%` }} title={`Billed (approved): ${b}`} />}
+                              {pPct > 0 && <div className="h-full rounded-full bg-warn" style={{ width: `${pPct}%` }} title={`Reserved by invoices in review: ${p}`} />}
                             </div>
                             <div className="mt-1 text-[11.5px] text-muted-foreground">
-                              billed {b} of {l.qty} {l.unit}{po.kind === "goods" ? ` · received ${rcv}` : ""} · {l.qty - b} left
+                              billed {b}{p ? <span className="text-warn-text"> + {p} in review</span> : null} of {l.qty} {l.unit}
+                              {po.kind === "goods" ? ` · received ${rcv}` : ""} · {Math.max(0, l.qty - b - p)} left
                             </div>
                           </td>
                         </tr>

@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, Ban, CheckCircle2, Copy, Mail, ShieldAlert, UserCheck } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { AlertTriangle, Ban, CheckCircle2, Copy, Mail, RotateCcw, ShieldAlert, UserCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -73,6 +74,7 @@ export function DecisionPanel({ run, actions, onChanged }: { run: RunView; actio
       )}
 
       {open && <ReviewControls run={run} onChanged={onChanged} />}
+      {run.status === "failed" && run.reviewState !== "resolved" && <RetryControl runId={run.id} />}
       {run.vendorEmail && <EmailDraft email={run.vendorEmail} />}
       {actions.length > 0 && (
         <div className="mt-4 space-y-1 border-t border-foreground/10 pt-3 text-[12.5px]">
@@ -80,7 +82,11 @@ export function DecisionPanel({ run, actions, onChanged }: { run: RunView; actio
           {actions.map((a) => (
             <div key={a.id} className="text-muted-foreground">
               {new Date(a.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })} · <span className="text-foreground">{a.actor}</span> ·{" "}
-              {a.action === "confirm_po" ? `confirmed ${String(a.payload?.poNumber)}` : a.action.replace("_", " ")}
+              {a.action === "confirm_po"
+                ? `confirmed ${String(a.payload?.poNumber)}`
+                : a.action === "retry"
+                  ? `retried as run ${String(a.payload?.newRunId)}`
+                  : `${a.action.replace("_", " ")}${a.payload?.overrodePoBalance ? " (overrode PO balance)" : ""}`}
               {a.note ? ` — “${a.note}”` : ""}
             </div>
           ))}
@@ -102,12 +108,21 @@ function ReviewControls({ run, onChanged }: { run: RunView; onChanged: () => voi
   async function act(action: string, extra: Record<string, unknown> = {}) {
     setBusy(action);
     try {
-      const res = await fetch(`/api/runs/${run.id}/review`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, note, actor, ...extra }),
-      });
-      const body = await res.json();
+      const send = (more: Record<string, unknown> = {}) =>
+        fetch(`/api/runs/${run.id}/review`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action, note, actor, ...extra, ...more }),
+        });
+      let res = await send();
+      let body = await res.json();
+      if (!res.ok && body.code === "PO_EXCEEDED") {
+        // Approving would bill past what's left on the PO — make the reviewer confirm it explicitly.
+        const ok = window.confirm(`This approval goes over the PO:\n\n${body.error}\n\nApprove anyway? The override is recorded in the audit trail.`);
+        if (!ok) return;
+        res = await send({ force: true });
+        body = await res.json();
+      }
       if (!res.ok) throw new Error(body.error ?? "Failed");
       toast.success(action === "confirm_po" ? `Confirmed ${extra.poNumber} — re-checking` : "Saved");
       setNote("");
@@ -140,6 +155,33 @@ function ReviewControls({ run, onChanged }: { run: RunView; onChanged: () => voi
         <Button variant="outline" disabled={!!busy || !note.trim()} onClick={() => act("reject")}>Reject</Button>
         <Button variant="ghost" disabled={!!busy} onClick={() => act("request_info")}>Mark: waiting for vendor</Button>
       </div>
+    </div>
+  );
+}
+
+function RetryControl({ runId }: { runId: string }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-3 rounded-lg border bg-background p-3.5 text-[13px]">
+      <span className="flex-1">Processing didn&apos;t finish, so nothing was decided or paid. Retry runs the same file through the full pipeline as a new run; this one stays in the audit trail.</span>
+      <Button
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            const res = await fetch(`/api/runs/${runId}/retry`, { method: "POST" });
+            const body = await res.json();
+            if (!res.ok) throw new Error(body.error ?? "Retry failed");
+            router.push(`/runs/${body.id}`);
+          } catch (e) {
+            toast.error(e instanceof Error ? e.message : String(e));
+            setBusy(false);
+          }
+        }}
+      >
+        <RotateCcw className="size-4" /> Retry processing
+      </Button>
     </div>
   );
 }

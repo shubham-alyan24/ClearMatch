@@ -1,9 +1,21 @@
 // Tiny HTTP client used by the eval and snapshot scripts. Talks to the real API (local or deployed).
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
+/** The reset passcode: env var first, then the (gitignored) .env.local, then the local-dev default. */
+function passcode(): string {
+  if (process.env.ADMIN_PASSCODE) return process.env.ADMIN_PASSCODE;
+  const envFile = path.join(process.cwd(), ".env.local");
+  if (existsSync(envFile)) {
+    const line = readFileSync(envFile, "utf8").split(/\r?\n/).find((l) => l.startsWith("ADMIN_PASSCODE="));
+    if (line) return line.slice("ADMIN_PASSCODE=".length).trim().replace(/^"|"$/g, "");
+  }
+  return "kestrel";
+}
+
 export const BASE_URL = (process.env.BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
-export const PASSCODE = process.env.ADMIN_PASSCODE ?? "kestrel";
+export const PASSCODE = passcode();
 
 export interface RunResponse {
   run: {

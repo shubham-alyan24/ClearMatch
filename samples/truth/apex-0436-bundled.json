@@ -1,0 +1,36 @@
+{
+  "vendor_name": "Apex Office Supplies Pvt Ltd",
+  "vendor_gstin": "29AAKCA3915P1Z3",
+  "vendor_address": "18, 2nd Main, Peenya Industrial Area Phase 1, Bengaluru, Karnataka 560058",
+  "buyer_name": "Kestrel Living Pvt Ltd",
+  "buyer_gstin": "29AAJCK4821M1Z1",
+  "invoice_number": "APX/26-27/0436",
+  "invoice_date": "2026-11-27",
+  "due_date": "2026-12-27",
+  "po_reference": "PO-2026-0148",
+  "service_period": null,
+  "currency": "INR",
+  "line_items": [
+    {
+      "description": "IT accessories as per PO — USB keyboards, wireless mice and HDMI cables (10 each)",
+      "hsn_sac": "8471",
+      "quantity": 1,
+      "unit": "lot",
+      "unit_price": 13000,
+      "amount": 13000,
+      "tax_rate": 18
+    }
+  ],
+  "subtotal": 13000,
+  "cgst": 1170,
+  "sgst": 1170,
+  "igst": null,
+  "round_off": null,
+  "total": 15340,
+  "amounts_include_tax": false,
+  "bank_account_name": "APEX OFFICE SUPPLIES PVT LTD",
+  "bank_account_number": "50200041873921",
+  "bank_ifsc": "HDFC0001234",
+  "bank_name": "HDFC Bank",
+  "notes": null
+}

@@ -9,17 +9,35 @@ import type { Check, LineMatch, PoCandidate } from "../types";
 
 const check = (c: Omit<Check, "stage">): Check => ({ stage: "po_match", ...c });
 
-/** Quantities already billed on each PO line by APPROVED invoices (in-review ones don't consume). */
-export function billedByLine(ref: ReferenceData, excludeRunId?: string): Map<string, { qty: number; invoices: string[] }> {
-  const approved = new Map(ref.ledger.filter((i) => i.status === "approved" && i.runId !== excludeRunId).map((i) => [i.id, i]));
-  const out = new Map<string, { qty: number; invoices: string[] }>();
+export interface LineUsage {
+  /** Committed = approved + pending review. This is what's no longer available on the PO line. */
+  qty: number;
+  approved: number;
+  pending: number;
+  invoices: string[];
+  pendingInvoices: string[];
+}
+
+/**
+ * How much of each PO line is already spoken for. Approved invoices consume it; invoices waiting in
+ * review RESERVE it (so two pending invoices can't both claim the same balance). Rejected ones release it.
+ */
+export function billedByLine(ref: ReferenceData, excludeRunId?: string): Map<string, LineUsage> {
+  const live = new Map(ref.ledger.filter((i) => i.status !== "rejected" && i.runId !== excludeRunId).map((i) => [i.id, i]));
+  const out = new Map<string, LineUsage>();
   for (const c of ref.consumption) {
-    const inv = approved.get(c.invoiceId);
+    const inv = live.get(c.invoiceId);
     if (!inv) continue;
     const key = `${c.poNumber}#${c.lineNo}`;
-    const cur = out.get(key) ?? { qty: 0, invoices: [] };
+    const cur = out.get(key) ?? { qty: 0, approved: 0, pending: 0, invoices: [], pendingInvoices: [] };
     cur.qty += c.qty;
-    if (!cur.invoices.includes(inv.invoiceNumber)) cur.invoices.push(inv.invoiceNumber);
+    if (inv.status === "approved") {
+      cur.approved += c.qty;
+      if (!cur.invoices.includes(inv.invoiceNumber)) cur.invoices.push(inv.invoiceNumber);
+    } else {
+      cur.pending += c.qty;
+      if (!cur.pendingInvoices.includes(inv.invoiceNumber)) cur.pendingInvoices.push(inv.invoiceNumber);
+    }
     out.set(key, cur);
   }
   return out;
@@ -177,9 +195,23 @@ export function matchLines(ex: Extracted, po: PurchaseOrder, ref: ReferenceData,
       route: ok ? undefined : "ap_reviewer",
       label: "PO value",
       message: ok
-        ? `Invoice bundles items into one line; matched at header level: ${formatINR(subtotal)} within ${formatINR(remaining)} left on ${po.poNumber}.`
+        ? `Invoice bundles the PO's ${poLines.length} items into one line, so it's matched at header level: ${formatINR(subtotal)} within the ${formatINR(remaining)} left on ${po.poNumber}.`
         : `Bundled invoice of ${formatINR(subtotal)} exceeds the ${formatINR(remaining)} left on ${po.poNumber}.`,
     }));
+    if (goods) {
+      // Value of goods received but not yet billed must cover the bundled amount.
+      const receivedValue = round2(
+        poLines.reduce((s, l) => {
+          const key = `${l.poNumber}#${l.lineNo}`;
+          return s + Math.max(0, (received.get(key)?.qty ?? 0) - (billed.get(key)?.qty ?? 0)) * l.unitPrice;
+        }, 0),
+      );
+      checks.push(
+        subtotal <= receivedValue + POLICY.amountToleranceInr
+          ? check({ code: "BUNDLED_RECEIVED_OK", outcome: "pass", label: "Goods received", message: `Goods received but not yet billed are worth ${formatINR(receivedValue)} — covers the bundled ${formatINR(subtotal)}.` })
+          : check({ code: "QTY_NOT_RECEIVED", outcome: "review", route: "buyer", label: "Goods received", message: `Only ${formatINR(receivedValue)} of goods are received-but-unbilled, but the bundled invoice is ${formatINR(subtotal)}. Hold until the goods are received.` }),
+      );
+    }
     return { mode: "header", lines: [], checks, previousInvoices, goods };
   }
 
@@ -197,11 +229,11 @@ export function matchLines(ex: Extracted, po: PurchaseOrder, ref: ReferenceData,
     const best: { line: PoLine; score: number; sim: number } | null = scored[0] ?? null;
     const base = { invoiceLine: i + 1, description: il.description, qty: il.quantity, unitPrice: il.unit_price, amount: il.amount, taxRate: il.tax_rate };
     if (!best || best.score < 0.45) {
-      return { ...base, poLineNo: null, poDescription: null, similarity: best?.sim ?? 0, poQty: null, poUnitPrice: null, poTaxRate: null, billedBefore: 0, remainingBefore: null, received: null, variancePct: null, status: "unmatched" as const };
+      return { ...base, poLineNo: null, poDescription: null, similarity: best?.sim ?? 0, poQty: null, poUnitPrice: null, poTaxRate: null, billedBefore: 0, pendingBefore: 0, remainingBefore: null, received: null, variancePct: null, status: "unmatched" as const };
     }
     used.add(best.line.lineNo);
     const key = `${po.poNumber}#${best.line.lineNo}`;
-    const billedBefore = billed.get(key)?.qty ?? 0;
+    const usage = billed.get(key);
     return {
       ...base,
       poLineNo: best.line.lineNo,
@@ -210,8 +242,9 @@ export function matchLines(ex: Extracted, po: PurchaseOrder, ref: ReferenceData,
       poQty: best.line.qty,
       poUnitPrice: best.line.unitPrice,
       poTaxRate: best.line.taxRate,
-      billedBefore,
-      remainingBefore: round2(best.line.qty - billedBefore),
+      billedBefore: usage?.approved ?? 0,
+      pendingBefore: usage?.pending ?? 0,
+      remainingBefore: round2(best.line.qty - (usage?.qty ?? 0)),
       received: goods ? (received.get(key)?.qty ?? 0) : null,
       variancePct: il.unit_price !== null ? round2(pctDiff(il.unit_price, best.line.unitPrice)) : null,
       status: "ok" as const,
@@ -240,19 +273,23 @@ export function matchLines(ex: Extracted, po: PurchaseOrder, ref: ReferenceData,
       lm.status = "over";
       const over = round2(qty - Math.max(0, lm.remainingBefore));
       const overValue = round2(over * (lm.poUnitPrice ?? 0));
-      const billedInvoices = billed.get(`${po.poNumber}#${lm.poLineNo}`)?.invoices ?? [];
+      const usage = billed.get(`${po.poNumber}#${lm.poLineNo}`);
+      const billedInvoices = usage?.invoices ?? [];
+      const pendingInvoices = usage?.pendingInvoices ?? [];
+      const pendingNote = lm.pendingBefore ? ` + ${lm.pendingBefore} reserved by invoice(s) still in review (${pendingInvoices.join(", ")})` : "";
       checks.push(check({
         code: "QTY_OVER_PO",
         outcome: "review",
         route: "ap_reviewer",
         label: `Line ${lm.invoiceLine} quantity`,
-        message: `Bills ${qty} but ${po.poNumber} line ${lm.poLineNo} ordered ${lm.poQty}, already billed ${lm.billedBefore}${billedInvoices.length ? ` (${billedInvoices.join(", ")})` : ""} → only ${Math.max(0, lm.remainingBefore)} left. Over-billed by ${over} (${formatINR(overValue)} + GST ${formatINR(round2(overValue * (taxMult - 1)))}). Ask for a revised invoice or credit note.`,
+        message: `Bills ${qty} but ${po.poNumber} line ${lm.poLineNo} ordered ${lm.poQty}, already billed ${lm.billedBefore}${billedInvoices.length ? ` (${billedInvoices.join(", ")})` : ""}${pendingNote} → only ${Math.max(0, lm.remainingBefore)} left. Over-billed by ${over} (${formatINR(overValue)} + GST ${formatINR(round2(overValue * (taxMult - 1)))}). Ask for a revised invoice or credit note.`,
         atRisk: round2(overValue * taxMult),
-        evidence: { ordered: lm.poQty, billedBefore: lm.billedBefore, remaining: lm.remainingBefore, invoiced: qty, over },
+        evidence: { ordered: lm.poQty, billedBefore: lm.billedBefore, pendingBefore: lm.pendingBefore, remaining: lm.remainingBefore, invoiced: qty, over },
       }));
-    } else if (goods && lm.received !== null && qty > lm.received - lm.billedBefore + 1e-9) {
+    } else if (goods && lm.received !== null && qty > lm.received - lm.billedBefore - lm.pendingBefore + 1e-9) {
       lm.status = "not_received";
-      checks.push(check({ code: "QTY_NOT_RECEIVED", outcome: "review", route: "buyer", label: `Line ${lm.invoiceLine} receipt`, message: `Bills ${qty} but only ${lm.received} received in total and ${lm.billedBefore} already billed → ${Math.max(0, lm.received - lm.billedBefore)} received-but-unbilled. Hold until goods are received.` }));
+      const unbilled = Math.max(0, lm.received - lm.billedBefore - lm.pendingBefore);
+      checks.push(check({ code: "QTY_NOT_RECEIVED", outcome: "review", route: "buyer", label: `Line ${lm.invoiceLine} receipt`, message: `Bills ${qty} but only ${lm.received} received in total and ${lm.billedBefore + lm.pendingBefore} already billed or reserved → ${unbilled} received-but-unbilled. Hold until goods are received.` }));
     }
   }
 

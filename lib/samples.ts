@@ -41,8 +41,8 @@ export interface SampleInvoice {
   template: Template;
   accent: string;
   vendor: PrintedVendor;
-  invoiceNumber: string;
-  invoiceDate: string;
+  invoiceNumber: string | null;
+  invoiceDate: string | null;
   dueDate: string | null;
   poReference: string | null;
   orderNote?: string;
@@ -241,6 +241,54 @@ export const SAMPLES: SampleInvoice[] = [
     roundOff: false,
     pricesIncludeTax: true,
     remarks: ["All rates are inclusive of GST."],
+    expected: { decision: "APPROVED", codes: [] },
+  },
+
+  {
+    id: "bluecrest-noref",
+    kind: "demo",
+    order: 7,
+    title: "Bluecrest Furniture Works · (no invoice number)",
+    tag: "From the brief · missing invoice no. & date",
+    blurb: "Everything else is in order, but the vendor left the invoice number and date blank.",
+    scanned: false,
+    template: "band",
+    accent: "#0f766e",
+    vendor: printed("V-BLUE"),
+    invoiceNumber: null,
+    invoiceDate: null,
+    dueDate: null,
+    poReference: "PO-2026-0168",
+    servicePeriod: null,
+    lines: [
+      { description: "Conference table, 12-seater, walnut finish", hsnSac: "9403", qty: 1, unit: "nos", unitPrice: 86000, taxRate: 18 },
+    ],
+    taxMode: "inter",
+    roundOff: false,
+    remarks: ["Delivered and installed at the board room on 25-11-2026."],
+    expected: { decision: "NEEDS_REVIEW", codes: ["MISSING_FIELDS"] },
+  },
+  {
+    id: "apex-0436-bundled",
+    kind: "demo",
+    order: 8,
+    title: "Apex Office Supplies · APX/26-27/0436",
+    tag: "From the brief · bundled line items",
+    blurb: "Keyboards, mice and HDMI cables ordered as three PO lines, billed as one bundled line.",
+    scanned: false,
+    template: "classic",
+    accent: "#1d4ed8",
+    vendor: printed("V-APEX"),
+    invoiceNumber: "APX/26-27/0436",
+    invoiceDate: "2026-11-27",
+    dueDate: addDays("2026-11-27", 30),
+    poReference: "PO-2026-0148",
+    servicePeriod: null,
+    lines: [
+      { description: "IT accessories as per PO — USB keyboards, wireless mice and HDMI cables (10 each)", hsnSac: "8471", qty: 1, unit: "lot", unitPrice: 13000, taxRate: 18 },
+    ],
+    taxMode: "intra",
+    roundOff: false,
     expected: { decision: "APPROVED", codes: [] },
   },
 

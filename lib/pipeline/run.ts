@@ -20,8 +20,12 @@ import { formatINR } from "@/lib/util/money";
 import { maskAccount } from "@/lib/util/normalize";
 import { draftVendorEmail, type VendorEmail } from "./email";
 import { runRead, runReceive } from "./read";
+import { decide } from "./rules/decide";
+import { billedByLine, matchLines } from "./rules/po";
+import { duplicateChecks } from "./rules/risk";
+import { vendorKey } from "./rules/vendor";
 import { explainDecision, planLedger, runDecide, runPoMatch, runRisk, runValidate, runVendor } from "./stages";
-import { STAGES, stageStatusFromChecks, type Inspection, type ReadMeta, type RunContext, type StageKey, type StageOutput } from "./types";
+import { STAGES, stageStatusFromChecks, type Check, type Inspection, type ReadMeta, type RunContext, type StageKey, type StageOutput } from "./types";
 
 type StageFn = (ctx: RunContext) => Promise<StageOutput> | StageOutput;
 
@@ -37,21 +41,48 @@ interface RunMeta {
   routeOwner?: string | null;
 }
 
+/** Re-run the balance and duplicate rules against the ledger as it is right now. */
+async function recheckBeforePosting(ctx: RunContext): Promise<Check[]> {
+  const fresh = await loadReference();
+  const ex = ctx.extracted!;
+  const found: Check[] = [];
+  if (ctx.po) {
+    const lm = matchLines(ex, ctx.po, fresh, ctx.runId);
+    for (const c of lm.checks.filter((x) => x.outcome === "review" || x.outcome === "reject")) {
+      found.push({ ...c, stage: "act", code: "CHANGED_WHILE_CHECKING", label: "Re-check before posting", message: `The PO balance changed while this invoice was being checked: ${c.message}` });
+    }
+  }
+  for (const c of duplicateChecks(ex, vendorKey(ctx.vendor ?? null, ex), fresh, ctx.file.hash, ctx.runId)) {
+    if (c.outcome === "review" || c.outcome === "reject") found.push({ ...c, stage: "act", label: "Re-check before posting", message: `Found on the final re-check: ${c.message}` });
+  }
+  return found;
+}
+
 async function act(ctx: RunContext): Promise<{ out: StageOutput; email: VendorEmail | null; summary: string; meta: Partial<RunMeta> }> {
-  const d = ctx.decision!;
+  let d = ctx.decision!;
   if (!ctx.extracted) {
     const summary = `Needs review: the document could not be read. A person keys it manually. Payment on hold.`;
     return { out: { status: "warn", summary: "No reading → manual keying by AP reviewer", detail: { actions: ["Payment on hold", "Routed to AP reviewer for manual keying"], summary }, checks: [] }, email: null, summary, meta: {} };
   }
   const now = new Date().toISOString();
+  // Final re-check against the ledger as it is NOW: another invoice may have used the PO balance (or
+  // the same invoice may have been posted) while this one was being checked. Narrows the race window
+  // from seconds to milliseconds; true serialisation would need a database lock.
+  const recheck = d.decision === "APPROVED" ? await recheckBeforePosting(ctx) : [];
+  if (recheck.length) {
+    // The findings are returned as this stage's checks (runStages adds them to ctx.checks).
+    ctx.decision = decide([...ctx.checks, ...recheck]);
+    d = ctx.decision;
+  }
   const approved = d.decision === "APPROVED";
   const plan = planLedger(ctx, approved, now);
   await writeLedger(ctx.runId, plan.invoice, plan.consumption);
   const ifApproved = planLedger(ctx, true, now);
   const summary = explainDecision(ctx, plan);
-  const email = d.decision === "APPROVED" ? null : await draftVendorEmail(ctx);
+  const email = approved ? null : await draftVendorEmail(ctx);
 
   const actions: string[] = [];
+  if (recheck.length) actions.push("Final re-check before posting found a change since the checks ran — the invoice was held instead of posted.");
   if (approved) {
     actions.push(`Posted to the AP ledger as approved (${plan.invoice.id}).`);
     if (ctx.po) {
@@ -63,7 +94,11 @@ async function act(ctx: RunContext): Promise<{ out: StageOutput; email: VendorEm
     const route = ROUTES[d.route ?? "ap_reviewer"];
     actions.push("Payment on hold — nothing is paid until a person decides.");
     actions.push(`Routed to ${route.label} (${route.owner}).`);
-    actions.push("Recorded in the ledger as 'in review' so a re-sent copy is caught as a duplicate.");
+    actions.push(
+      ctx.po && ctx.poSource !== "inferred"
+        ? `Recorded as 'in review': it reserves its quantity on ${ctx.po.poNumber} (so no other invoice can claim it) and a re-sent copy is caught as a duplicate.`
+        : "Recorded as 'in review' so a re-sent copy is caught as a duplicate.",
+    );
     if (ctx.checks.some((c) => c.code === "BANK_DETAILS_CHANGED" || c.code === "INSTRUCTION_TEXT")) {
       actions.push("No email to the contacts printed on this invoice. Verification task: call the vendor on the number in the vendor master.");
     }
@@ -81,7 +116,7 @@ async function act(ctx: RunContext): Promise<{ out: StageOutput; email: VendorEm
           ? `Rejected · ${email ? "reply to vendor drafted" : "no payment"}`
           : `On hold → ${ROUTES[d.route ?? "ap_reviewer"].label} (${ROUTES[d.route ?? "ap_reviewer"].owner})`,
       detail: { actions, summary, email, ledgerId: plan.invoice.id, paymentDueOn: plan.invoice.paymentDueOn },
-      checks: [],
+      checks: recheck,
     },
     email,
     summary,
@@ -252,9 +287,33 @@ async function failRun(runId: string, err: unknown) {
 // ── reviewer actions ──
 export type ReviewAction = "approve" | "reject" | "request_info" | "confirm_po";
 
-export async function applyReview(run: RunRow, action: ReviewAction, opts: { note: string | null; poNumber?: string; actor: string }): Promise<{ ok: boolean; error?: string; rerun?: boolean }> {
+/** Which PO lines an approval would push past what's left (other approved + pending invoices excluded from "left"). */
+async function overageIfApproved(run: RunRow, plan: PoConsumption[]): Promise<string[]> {
+  if (!plan.length) return [];
+  const ref = await loadReference();
+  const usage = billedByLine(ref, run.id);
+  const problems: string[] = [];
+  for (const c of plan) {
+    const line = ref.poLines.find((l) => l.poNumber === c.poNumber && l.lineNo === c.lineNo);
+    if (!line) continue;
+    const left = line.qty - (usage.get(`${c.poNumber}#${c.lineNo}`)?.qty ?? 0);
+    if (c.qty > left + 1e-9) {
+      problems.push(`${c.poNumber} line ${c.lineNo}: approving bills ${c.qty} but only ${Math.max(0, left)} is left (over by ${c.qty - Math.max(0, left)}, ${formatINR((c.qty - Math.max(0, left)) * line.unitPrice)} before GST)`);
+    }
+  }
+  return problems;
+}
+
+export async function applyReview(
+  run: RunRow,
+  action: ReviewAction,
+  opts: { note: string | null; poNumber?: string; actor: string; force?: boolean },
+): Promise<{ ok: boolean; error?: string; code?: string; rerun?: boolean }> {
   if (run.status === "running" || run.status === "queued") return { ok: false, error: "Run is still in progress" };
   if (run.decision !== "NEEDS_REVIEW" || run.reviewState === "resolved") return { ok: false, error: "This run is not waiting for review" };
+  if (run.status === "failed" && (action === "approve" || action === "confirm_po")) {
+    return { ok: false, error: "Processing didn't finish for this invoice — use Retry first (nothing can be approved without a complete check)." };
+  }
   const meta = (run.meta ?? {}) as RunMeta;
 
   if (action === "confirm_po") {
@@ -265,7 +324,12 @@ export async function applyReview(run: RunRow, action: ReviewAction, opts: { not
   if ((action === "approve" || action === "reject") && !opts.note?.trim()) {
     return { ok: false, error: "A note is required when a person overrides or decides" };
   }
-  await addReviewAction({ runId: run.id, action, note: opts.note, actor: opts.actor });
+  if (action === "approve" && !opts.force) {
+    // Re-check against the ledger as it is now — things may have changed since the run.
+    const over = await overageIfApproved(run, meta.planIfApproved ?? []);
+    if (over.length) return { ok: false, code: "PO_EXCEEDED", error: `${over.join("; ")}.` };
+  }
+  await addReviewAction({ runId: run.id, action, note: opts.note, actor: opts.actor, payload: opts.force ? { overrodePoBalance: true } : undefined });
 
   if (action === "approve") {
     const due = meta.paymentDueIfApproved ?? (run.invoiceDate && isIsoDate(run.invoiceDate) ? addDays(run.invoiceDate, 30) : null);

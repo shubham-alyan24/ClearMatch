@@ -70,6 +70,34 @@ describe("golden scenarios (seed batch, then demo)", () => {
     });
   }
 
+  it("an invoice waiting in review reserves PO budget; rejecting it releases the budget", () => {
+    const base = DEMO_SAMPLES.find((s) => s.id === "bluecrest-1219")!;
+    // bluecrest-1219 (50 chairs) is in review and reserves 50 → nothing is left on PO-2026-0150 (100 − 60 − 50).
+    const third = { ...base, id: "bluecrest-1219" };
+    const ex = truth(third.id);
+    const thirdCtx: RunContext = {
+      runId: "run-third",
+      attempt: 1,
+      today: "2026-11-29",
+      file: { name: "x.pdf", mime: "application/pdf", size: 1, hash: "hash-third", bytes: new Uint8Array() },
+      ref,
+      inspection: { kind: "scanned", pages: 1, text: "", hiddenText: [], visibleChars: 0 },
+      extracted: { ...ex, invoice_number: "BFW/1300/26-27", line_items: [{ ...ex.line_items[0], quantity: 30, amount: 30 * 7490 }], subtotal: 224700, igst: 40446, total: 265146 },
+      checks: [],
+    };
+    for (const stage of [runValidate, runVendor, runPoMatch, runRisk]) thirdCtx.checks.push(...stage(thirdCtx).checks);
+    runDecide(thirdCtx);
+    const over = thirdCtx.checks.find((c) => c.code === "QTY_OVER_PO");
+    expect(over?.message).toContain("reserved by invoice(s) still in review");
+
+    // Reviewer rejects bluecrest-1219 → its reservation is released → 40 left again → 30 fits.
+    const released = { ...ref, ledger: ref.ledger.map((i) => (i.runId === "run-bluecrest-1219" ? { ...i, status: "rejected" as const } : i)) };
+    const again: RunContext = { ...thirdCtx, ref: released, checks: [] };
+    for (const stage of [runValidate, runVendor, runPoMatch, runRisk]) again.checks.push(...stage(again).checks);
+    runDecide(again);
+    expect(again.checks.some((c) => c.code === "QTY_OVER_PO")).toBe(false);
+  });
+
   it("re-running the approved happy-path invoice is caught as a duplicate", () => {
     const happy = DEMO_SAMPLES[0];
     const ctx = evaluate({ ...happy, id: happy.id }, ref);

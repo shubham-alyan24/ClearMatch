@@ -116,6 +116,7 @@ interface LineRow {
   poQty: number | null;
   poUnitPrice: number | null;
   billedBefore: number;
+  pendingBefore?: number;
   remainingBefore: number | null;
   received: number | null;
   variancePct: number | null;
@@ -198,7 +199,10 @@ function PoDetail({ d }: { d: Detail }) {
                   </td>
                   <td className="px-2 py-1.5 text-right font-medium">{nf(l.qty)}</td>
                   <td className="px-2 py-1.5 text-right">{nf(l.poQty)}</td>
-                  <td className="px-2 py-1.5 text-right">{nf(l.billedBefore)}</td>
+                  <td className="px-2 py-1.5 text-right">
+                    {nf(l.billedBefore)}
+                    {l.pendingBefore ? <div className="text-[11px] text-warn-text">+{nf(l.pendingBefore)} in review</div> : null}
+                  </td>
                   <td className={cn("px-2 py-1.5 text-right", l.status === "over" && "font-semibold text-warn-text")}>{nf(l.remainingBefore)}</td>
                   {d.goods ? <td className="px-2 py-1.5 text-right">{nf(l.received)}</td> : null}
                   <td className="px-2 py-1.5 text-right">

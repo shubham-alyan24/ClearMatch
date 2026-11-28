@@ -62,7 +62,7 @@ function invoiceHtml(s: SampleInvoice): string {
   const isModern = s.template === "modern";
 
   const meta: [string, string][] = [
-    [L.number, s.invoiceNumber],
+    [L.number, s.invoiceNumber ?? ""],
     [L.date, dmy(s.invoiceDate)],
   ];
   if (s.dueDate) meta.push([L.due, dmy(s.dueDate)]);

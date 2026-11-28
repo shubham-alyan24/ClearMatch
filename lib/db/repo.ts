@@ -199,8 +199,41 @@ export async function recordsSnapshot() {
   return ref;
 }
 
-export async function staleRunningRuns(olderThanMs: number): Promise<RunRow[]> {
+/**
+ * A run that has shown no activity (no stage started or finished) for `idleMs` is treated as dead — e.g. the
+ * serverless function hit its time limit. It's handed to a person with a Retry option; nothing is ever paid.
+ * Activity, not creation time, is what counts: a reviewer's re-check of an old run is legitimately running.
+ */
+export async function sweepStuckRuns(idleMs = 6 * 60_000): Promise<number> {
   const db = await getDb();
-  const cutoff = new Date(Date.now() - olderThanMs).toISOString();
-  return db.select().from(runs).where(and(inArray(runs.status, ["queued", "running"]), sql`${runs.createdAt} < ${cutoff}`));
+  const candidates = await db.select().from(runs).where(inArray(runs.status, ["queued", "running"]));
+  let swept = 0;
+  for (const r of candidates) {
+    const [last] = await db
+      .select({ at: sql<string>`max(coalesce(${runEvents.endedAt}, ${runEvents.startedAt}))` })
+      .from(runEvents)
+      .where(eq(runEvents.runId, r.id));
+    const lastActivity = new Date(last?.at ?? r.createdAt).getTime();
+    if (Date.now() - lastActivity < idleMs) continue;
+    const now = new Date().toISOString();
+    await db
+      .update(runs)
+      .set({
+        status: "failed",
+        decision: "NEEDS_REVIEW",
+        decidedBy: "rules",
+        reviewState: "open",
+        route: "ap_reviewer",
+        headline: "Processing stopped before it finished (the server timed out). Nothing was paid — use Retry, or key the invoice manually.",
+        error: "Timed out with no activity",
+        finishedAt: now,
+      })
+      .where(eq(runs.id, r.id));
+    await db
+      .update(runEvents)
+      .set({ status: "fail", summary: "Stopped — the server timed out", endedAt: now })
+      .where(and(eq(runEvents.runId, r.id), eq(runEvents.status, "running")));
+    swept++;
+  }
+  return swept;
 }

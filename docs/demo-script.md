@@ -1,10 +1,10 @@
 # Demo script — 5-minute video & live interview
 
-Live app: https://clearmatch-mu.vercel.app · Reset passcode: `kestrel`
+Live app: https://clearmatch-mu.vercel.app · Reset passcode: your private one (set in Vercel)
 
 ## Before you record (2 minutes)
 
-1. Open https://clearmatch-mu.vercel.app/records → **Reset demo** → passcode `kestrel`. Every scenario now starts from the same state.
+1. Open https://clearmatch-mu.vercel.app/records → **Reset demo** → your private passcode. Every scenario now starts from the same state.
 2. Open the dashboard once and wait for it to load (wakes the server and database).
 3. Keep these tabs ready: **Process invoice**, **Dashboard**.
 4. Leave ~20 seconds between invoices (free AI tier: tokens per minute).
