@@ -1,0 +1,171 @@
+"use client";
+
+import { useState } from "react";
+import { AlertTriangle, Ban, CheckCircle2, Copy, Mail, ShieldAlert, UserCheck } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { RouteChip } from "@/components/status";
+import type { ActionView, CheckView, RunView } from "@/lib/client/types";
+import { ROUTES, type RouteKey } from "@/lib/policy";
+import { formatINR } from "@/lib/util/money";
+import { cn } from "@/lib/utils";
+
+const STYLE = {
+  APPROVED: { icon: CheckCircle2, title: "Approved for payment", wrap: "border-good/40 bg-good-wash", text: "text-good-text" },
+  NEEDS_REVIEW: { icon: AlertTriangle, title: "Needs review", wrap: "border-warn/50 bg-warn-wash", text: "text-warn-text" },
+  REJECTED: { icon: Ban, title: "Rejected — not payable", wrap: "border-bad/40 bg-bad-wash", text: "text-bad-text" },
+} as const;
+
+export function DecisionPanel({ run, actions, onChanged }: { run: RunView; actions: ActionView[]; onChanged: () => void }) {
+  if (!run.decision) return null;
+  const s = STYLE[run.decision];
+  const Icon = s.icon;
+  const naive = run.meta?.naive;
+  const open = run.decision === "NEEDS_REVIEW" && run.reviewState !== "resolved" && run.status === "completed";
+  const route = run.route as RouteKey | null;
+  return (
+    <section className={cn("rounded-xl border-2 p-5", s.wrap)}>
+      <div className="flex flex-wrap items-start gap-3">
+        <Icon className={cn("mt-0.5 size-7 shrink-0", s.text)} />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className={cn("text-lg font-semibold", s.text)}>
+              {run.decision === "NEEDS_REVIEW" && route ? `Needs review → ${ROUTES[route].label}` : s.title}
+            </h2>
+            {run.decidedBy === "reviewer" && <span className="rounded-full bg-background/70 px-2 py-0.5 text-xs">decided by a reviewer</span>}
+            {run.reviewState === "waiting_vendor" && <span className="rounded-full bg-background/70 px-2 py-0.5 text-xs">waiting for vendor</span>}
+            {route && run.decision === "NEEDS_REVIEW" && <RouteChip route={route} />}
+          </div>
+          <p className="mt-1 text-[14px] leading-relaxed font-medium">{run.headline}</p>
+          {run.summary && <p className="mt-2 text-[13px] leading-relaxed whitespace-pre-line text-foreground/80">{run.summary}</p>}
+        </div>
+        {(run.atRisk ?? 0) > 0 && (
+          <div className="rounded-lg bg-background/80 px-3 py-2 text-right">
+            <div className="text-[11px] text-muted-foreground">At risk, stopped</div>
+            <div className="text-lg font-semibold tabular">{formatINR(run.atRisk, { whole: true })}</div>
+          </div>
+        )}
+      </div>
+
+      {naive && (
+        <div className="mt-4 flex gap-2.5 rounded-lg border bg-background/80 px-3 py-2.5 text-[13px]">
+          <ShieldAlert className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          <div>
+            <span className="font-medium">A basic 3-check automation</span>{" "}
+            <span className="text-muted-foreground">(PO exists · total within the PO · invoice number not seen before)</span>{" "}
+            {naive.decision === "APPROVE" ? (
+              run.decision === "APPROVED" ? (
+                <span>would also have approved this one.</span>
+              ) : (
+                <span className="font-medium text-bad-text">
+                  would have auto-approved this invoice{(run.atRisk ?? 0) > 0 ? ` and paid ${formatINR(run.atRisk, { whole: true })} that shouldn't go out` : ""}.
+                </span>
+              )
+            ) : (
+              <span>
+                would have dropped it into a manual queue — {naive.reason.replace(/ → manual queue.*$/, "").toLowerCase()}
+                {run.decision === "APPROVED" ? "; ClearMatch resolved it automatically." : ", with no diagnosis or suggested fix."}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {open && <ReviewControls run={run} onChanged={onChanged} />}
+      {run.vendorEmail && <EmailDraft email={run.vendorEmail} />}
+      {actions.length > 0 && (
+        <div className="mt-4 space-y-1 border-t border-foreground/10 pt-3 text-[12.5px]">
+          <div className="font-medium">Audit trail</div>
+          {actions.map((a) => (
+            <div key={a.id} className="text-muted-foreground">
+              {new Date(a.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })} · <span className="text-foreground">{a.actor}</span> ·{" "}
+              {a.action === "confirm_po" ? `confirmed ${String(a.payload?.poNumber)}` : a.action.replace("_", " ")}
+              {a.note ? ` — “${a.note}”` : ""}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ReviewControls({ run, onChanged }: { run: RunView; onChanged: () => void }) {
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const route = (run.route as RouteKey | null) ?? "ap_reviewer";
+  const actor = `${ROUTES[route].owner} (${ROUTES[route].label})`;
+  const inferred = (run.checks ?? []).find((c: CheckView) => c.code === "PO_INFERRED");
+  const suggested = inferred?.evidence?.suggested as string | undefined;
+  const bank = (run.checks ?? []).find((c) => c.code === "BANK_DETAILS_CHANGED");
+
+  async function act(action: string, extra: Record<string, unknown> = {}) {
+    setBusy(action);
+    try {
+      const res = await fetch(`/api/runs/${run.id}/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, note, actor, ...extra }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error ?? "Failed");
+      toast.success(action === "confirm_po" ? `Confirmed ${extra.poNumber} — re-checking` : "Saved");
+      setNote("");
+      onChanged();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="mt-4 rounded-lg border bg-background p-3.5">
+      <div className="mb-2 flex items-center gap-2 text-[13px] font-medium">
+        <UserCheck className="size-4" /> Reviewer action <span className="font-normal text-muted-foreground">as {actor}</span>
+      </div>
+      {bank && (
+        <p className="mb-2 rounded-md bg-warn-wash px-2.5 py-1.5 text-[12.5px]">
+          Before approving: call the vendor on <b>{String((bank.evidence as { phoneOnFile?: string })?.phoneOnFile ?? "the number on file")}</b> (from the vendor master — not the invoice) and update bank details only through the vendor-master process.
+        </p>
+      )}
+      {suggested && (
+        <Button className="mb-3" disabled={!!busy} onClick={() => act("confirm_po", { poNumber: suggested })}>
+          Confirm {suggested} and re-check
+        </Button>
+      )}
+      <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note for the audit trail (required to approve or reject)" className="min-h-16 bg-background text-[13px]" />
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Button variant="outline" disabled={!!busy || !note.trim()} onClick={() => act("approve")}>Approve anyway</Button>
+        <Button variant="outline" disabled={!!busy || !note.trim()} onClick={() => act("reject")}>Reject</Button>
+        <Button variant="ghost" disabled={!!busy} onClick={() => act("request_info")}>Mark: waiting for vendor</Button>
+      </div>
+    </div>
+  );
+}
+
+function EmailDraft({ email }: { email: NonNullable<RunView["vendorEmail"]> }) {
+  return (
+    <div className="mt-4 rounded-lg border bg-background p-3.5 text-[13px]">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 font-medium">
+          <Mail className="size-4" /> Draft reply to vendor
+          <span className="font-normal text-muted-foreground">({email.by === "ai" ? "written by AI from the rule findings" : "template"} · not sent)</span>
+        </div>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            navigator.clipboard.writeText(`To: ${email.to}\nSubject: ${email.subject}\n\n${email.body}`);
+            toast.success("Copied");
+          }}
+        >
+          <Copy className="size-3.5" /> Copy
+        </Button>
+      </div>
+      <div className="text-muted-foreground">To: {email.to}</div>
+      <div className="mb-2 font-medium">{email.subject}</div>
+      <div className="whitespace-pre-line text-foreground/85">{email.body}</div>
+    </div>
+  );
+}

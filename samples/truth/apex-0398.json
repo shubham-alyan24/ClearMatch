@@ -1,0 +1,45 @@
+{
+  "vendor_name": "Apex Office Supplies Pvt Ltd",
+  "vendor_gstin": "29AAKCA3915P1Z3",
+  "vendor_address": "18, 2nd Main, Peenya Industrial Area Phase 1, Bengaluru, Karnataka 560058",
+  "buyer_name": "Kestrel Living Pvt Ltd",
+  "buyer_gstin": "29AAJCK4821M1Z1",
+  "invoice_number": "APX/26-27/0398",
+  "invoice_date": "2026-11-18",
+  "due_date": "2026-12-18",
+  "po_reference": "PO-2026-0144",
+  "service_period": null,
+  "currency": "INR",
+  "line_items": [
+    {
+      "description": "Toner Cartridge 89A (compatible)",
+      "hsn_sac": "8443",
+      "quantity": 6,
+      "unit": "nos",
+      "unit_price": 4100,
+      "amount": 24600,
+      "tax_rate": 18
+    },
+    {
+      "description": "A4 Copier Paper 75 GSM (500 sheets/ream)",
+      "hsn_sac": "4802",
+      "quantity": 100,
+      "unit": "ream",
+      "unit_price": 265,
+      "amount": 26500,
+      "tax_rate": 18
+    }
+  ],
+  "subtotal": 51100,
+  "cgst": 4599,
+  "sgst": 4599,
+  "igst": null,
+  "round_off": null,
+  "total": 60298,
+  "amounts_include_tax": false,
+  "bank_account_name": "APEX OFFICE SUPPLIES PVT LTD",
+  "bank_account_number": "50200041873921",
+  "bank_ifsc": "HDFC0001234",
+  "bank_name": "HDFC Bank",
+  "notes": null
+}

@@ -1,0 +1,36 @@
+{
+  "vendor_name": "Evergreen Laptop Rentals LLP",
+  "vendor_gstin": "29AAJFE7731Q1ZM",
+  "vendor_address": "Unit 7, Whitefield Main Road, Bengaluru, Karnataka 560066",
+  "buyer_name": "Kestrel Living Pvt Ltd",
+  "buyer_gstin": "29AAJCK4821M1Z1",
+  "invoice_number": "EVG/2026/0087",
+  "invoice_date": "2026-10-31",
+  "due_date": "2026-11-30",
+  "po_reference": "PO-2026-0122",
+  "service_period": "October 2026",
+  "currency": "INR",
+  "line_items": [
+    {
+      "description": "Laptop rental — 40 business laptops, October 2026",
+      "hsn_sac": "997315",
+      "quantity": 1,
+      "unit": "month",
+      "unit_price": 84000,
+      "amount": 84000,
+      "tax_rate": 18
+    }
+  ],
+  "subtotal": 84000,
+  "cgst": 7560,
+  "sgst": 7560,
+  "igst": null,
+  "round_off": null,
+  "total": 99120,
+  "amounts_include_tax": false,
+  "bank_account_name": "EVERGREEN LAPTOP RENTALS LLP",
+  "bank_account_number": "921020045566778",
+  "bank_ifsc": "UTIB0000009",
+  "bank_name": "Axis Bank",
+  "notes": null
+}

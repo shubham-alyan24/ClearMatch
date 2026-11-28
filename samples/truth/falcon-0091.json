@@ -1,0 +1,36 @@
+{
+  "vendor_name": "Falcon Print House",
+  "vendor_gstin": "29AAVFF1186C1Z5",
+  "vendor_address": "56, Avenue Road, Bengaluru, Karnataka 560002",
+  "buyer_name": "Kestrel Living Pvt Ltd",
+  "buyer_gstin": "29AAJCK4821M1Z1",
+  "invoice_number": "FPH/0091",
+  "invoice_date": "2026-11-20",
+  "due_date": "2026-12-05",
+  "po_reference": null,
+  "service_period": null,
+  "currency": "INR",
+  "line_items": [
+    {
+      "description": "Printed brochures, A4 tri-fold, 130 GSM",
+      "hsn_sac": "4911",
+      "quantity": 2000,
+      "unit": "nos",
+      "unit_price": 12.5,
+      "amount": 25000,
+      "tax_rate": 18
+    }
+  ],
+  "subtotal": 25000,
+  "cgst": 2250,
+  "sgst": 2250,
+  "igst": null,
+  "round_off": null,
+  "total": 29500,
+  "amounts_include_tax": false,
+  "bank_account_name": "FALCON PRINT HOUSE",
+  "bank_account_number": "27180200004455",
+  "bank_ifsc": "BARB0AVENUE",
+  "bank_name": "Bank of Baroda",
+  "notes": null
+}

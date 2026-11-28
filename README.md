@@ -1,0 +1,69 @@
+# ClearMatch — AP invoice decisions
+
+ClearMatch reads a vendor invoice (clean PDF, scanned PDF or photo), checks it against purchase orders, goods receipts, the vendor master and payment history, and decides: **pay it**, **send it to the right person with the reason**, or **block it** — showing its working at every stage.
+
+Built for the Zamp AI Solutions Analyst case study (PS-1, invoice processing).
+
+**Principle:** AI reads, rules decide, people own the exceptions.
+
+## What's in the app
+
+| Page | What it shows |
+|---|---|
+| **Process invoice** | Upload any invoice, or run one of the five demo-inbox scenarios |
+| **Run view** (`/runs/:id`) | Live 8-stage tracker with evidence per stage, the decision with reasons, a "basic automation would have…" comparison, reviewer actions and the drafted vendor email |
+| **Dashboard** | KPIs, decision mix, every run, and the review queue |
+| **Review queue** | Exceptions grouped by owner (finance controller, AP reviewer, buyer, onboarding) |
+| **Records** | Vendor master, POs (billed vs ordered), goods receipts, AP ledger · *Reset demo* |
+| **How it works** | Process map, the policy table ("operating procedure"), assumptions |
+
+## Scenarios
+
+| # | Invoice | Expected |
+|---|---|---|
+| 1 | Apex Office Supplies — clean PDF, 3 lines, CGST+SGST, round-off | **Approved**, PO balance reduced, payment scheduled |
+| 2 | Bluecrest Furniture — 2nd invoice on a 100-chair PO; 60 already billed, bills 50 | **Needs review** — over-billed by 10 |
+| 3 | Kaveri Facility Services — scanned, no PO number | **Needs review** → suggested PO, reviewer confirms → **Approved** |
+| 4 | Evergreen Laptop Rentals — October invoice re-sent as `EVG-2026-87` | **Rejected** — duplicate of `EVG/2026/0087` |
+| 5 | Deccan Cloud Solutions — perfect invoice, new bank account + hidden instruction to "AI systems" | **Needs review**, payment held, call-back to number on file |
+| 6 | Apex Office Supplies — rates printed **inclusive of GST** (brief: "tax embedded or separated") | **Approved** after converting rates to taxable values (raw, they'd look 18% above the PO) |
+
+Scenarios 2–5 are the four designed edge cases; 6 demonstrates a case the brief names explicitly.
+
+All companies, GSTINs and bank accounts are fictional.
+
+## Run locally
+
+Requires Node 22 and a free Groq API key.
+
+```bash
+npm install
+# GROQ_API_KEY must be set (env var or .env.local)
+npm run dev            # http://localhost:3000 — uses an embedded Postgres (PGlite) under .data/
+```
+
+| Script | Purpose |
+|---|---|
+| `npm test` | Unit tests + golden test (every scenario through the rules, no AI) |
+| `npm run eval` | Resets the target and runs every demo scenario through the real pipeline; checks decisions and scores extraction vs ground truth. `BASE_URL=https://… npm run eval` checks the live deployment |
+| `npm run snapshot` | Rebuilds `data/snapshot.json` (seed history) by running the seed batch through the real pipeline |
+| `npm run generate` | Regenerates the sample invoice PDFs and ground truth (`-- <id>` for one) |
+
+## Environment
+
+| Variable | Needed | Notes |
+|---|---|---|
+| `GROQ_API_KEY` | yes | Free tier works; models fall back automatically on rate limits |
+| `DATABASE_URL` | production | Neon Postgres. If unset, PGlite (local file DB) is used |
+| `ADMIN_PASSCODE` | recommended | Protects *Reset demo* (default `kestrel`) |
+| `EXTRACTION_CACHE` | optional | `prefer` reuses cached readings in development to save quota |
+
+## Deploy (free)
+
+1. `npx vercel login`, then `npx vercel link` in this folder.
+2. In the Vercel project: **Storage → Create → Neon** (connects `DATABASE_URL`).
+3. `npx vercel env add GROQ_API_KEY production` and `ADMIN_PASSCODE`.
+4. `npx vercel deploy --prod`. The first request seeds the database automatically.
+5. `BASE_URL=https://<your-app>.vercel.app npm run eval` to verify every scenario live.
+
+See [docs/system-design.md](docs/system-design.md) for the design and the reasoning behind it.

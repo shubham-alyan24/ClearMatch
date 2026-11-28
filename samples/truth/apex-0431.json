@@ -1,0 +1,45 @@
+{
+  "vendor_name": "Apex Office Supplies Pvt Ltd",
+  "vendor_gstin": "29AAKCA3915P1Z3",
+  "vendor_address": "18, 2nd Main, Peenya Industrial Area Phase 1, Bengaluru, Karnataka 560058",
+  "buyer_name": "Kestrel Living Pvt Ltd",
+  "buyer_gstin": "29AAJCK4821M1Z1",
+  "invoice_number": "APX/26-27/0431",
+  "invoice_date": "2026-11-27",
+  "due_date": "2026-12-27",
+  "po_reference": "PO-2026-0146",
+  "service_period": null,
+  "currency": "INR",
+  "line_items": [
+    {
+      "description": "Floor Cleaner Concentrate 5L Can",
+      "hsn_sac": "3402",
+      "quantity": 20,
+      "unit": "can",
+      "unit_price": 531,
+      "amount": 10620,
+      "tax_rate": 18
+    },
+    {
+      "description": "Hand Wash Refill 5L",
+      "hsn_sac": "3401",
+      "quantity": 10,
+      "unit": "can",
+      "unit_price": 731.6,
+      "amount": 7316,
+      "tax_rate": 18
+    }
+  ],
+  "subtotal": 15200,
+  "cgst": 1368,
+  "sgst": 1368,
+  "igst": null,
+  "round_off": null,
+  "total": 17936,
+  "amounts_include_tax": true,
+  "bank_account_name": "APEX OFFICE SUPPLIES PVT LTD",
+  "bank_account_number": "50200041873921",
+  "bank_ifsc": "HDFC0001234",
+  "bank_name": "HDFC Bank",
+  "notes": null
+}

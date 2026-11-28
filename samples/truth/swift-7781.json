@@ -1,0 +1,36 @@
+{
+  "vendor_name": "Swift Courier Co",
+  "vendor_gstin": "29AAQFS9902K1ZC",
+  "vendor_address": "9, Old Airport Road, Bengaluru, Karnataka 560017",
+  "buyer_name": "Kestrel Living Pvt Ltd",
+  "buyer_gstin": "29AAJCK4821M1Z1",
+  "invoice_number": "SCC/7781",
+  "invoice_date": "2026-11-21",
+  "due_date": "2026-12-21",
+  "po_reference": "PO-2026-0109",
+  "service_period": "November 2026",
+  "currency": "INR",
+  "line_items": [
+    {
+      "description": "Courier services — November 2026",
+      "hsn_sac": "996812",
+      "quantity": 1,
+      "unit": "month",
+      "unit_price": 18400,
+      "amount": 18400,
+      "tax_rate": 18
+    }
+  ],
+  "subtotal": 18400,
+  "cgst": 1656,
+  "sgst": 1656,
+  "igst": null,
+  "round_off": null,
+  "total": 21712,
+  "amounts_include_tax": false,
+  "bank_account_name": "SWIFT COURIER CO",
+  "bank_account_number": "38990011223",
+  "bank_ifsc": "SBIN0040312",
+  "bank_name": "State Bank of India",
+  "notes": null
+}

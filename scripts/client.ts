@@ -1,0 +1,63 @@
+// Tiny HTTP client used by the eval and snapshot scripts. Talks to the real API (local or deployed).
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+
+export const BASE_URL = (process.env.BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
+export const PASSCODE = process.env.ADMIN_PASSCODE ?? "kestrel";
+
+export interface RunResponse {
+  run: {
+    id: string;
+    status: string;
+    decision: string | null;
+    headline: string | null;
+    checks: { code: string; outcome: string; message: string }[] | null;
+    extracted: Record<string, unknown> | null;
+    meta: { readMeta?: { model?: string; ms?: number; cached?: boolean } } | null;
+    attempt: number;
+  };
+  events: { stage: string; status: string; summary: string; attempt: number }[];
+}
+
+export async function resetDemo(snapshot: boolean) {
+  const res = await fetch(`${BASE_URL}/api/reset`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ passcode: PASSCODE, snapshot }),
+  });
+  if (!res.ok) throw new Error(`reset failed: ${res.status} ${await res.text()}`);
+  return res.json();
+}
+
+export async function submitSample(id: string, source: "demo" | "seed"): Promise<string> {
+  const bytes = await readFile(path.join(process.cwd(), "public", "samples", `${id}.pdf`));
+  const form = new FormData();
+  form.append("file", new Blob([bytes], { type: "application/pdf" }), `${id}.pdf`);
+  form.append("source", source);
+  form.append("sampleId", id);
+  const res = await fetch(`${BASE_URL}/api/runs`, { method: "POST", body: form });
+  if (!res.ok) throw new Error(`submit ${id} failed: ${res.status} ${await res.text()}`);
+  return ((await res.json()) as { id: string }).id;
+}
+
+export async function waitForRun(runId: string, minAttempt = 1, timeoutMs = 180_000): Promise<RunResponse> {
+  const started = Date.now();
+  for (;;) {
+    const res = await fetch(`${BASE_URL}/api/runs/${runId}`);
+    const body = (await res.json()) as RunResponse;
+    if ((body.run.status === "completed" || body.run.status === "failed") && body.run.attempt >= minAttempt) return body;
+    if (Date.now() - started > timeoutMs) throw new Error(`run ${runId} timed out (status ${body.run.status})`);
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
+export async function review(runId: string, body: Record<string, unknown>) {
+  const res = await fetch(`${BASE_URL}/api/runs/${runId}/review`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`review failed: ${res.status} ${await res.text()}`);
+}
+
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

@@ -1,0 +1,36 @@
+{
+  "vendor_name": "Deccan Cloud Solutions Pvt Ltd",
+  "vendor_gstin": "36AAFCD5208H1ZT",
+  "vendor_address": "Level 6, Orbit Tech Park, HITEC City, Hyderabad, Telangana 500081",
+  "buyer_name": "Kestrel Living Pvt Ltd",
+  "buyer_gstin": "29AAJCK4821M1Z1",
+  "invoice_number": "DCS/2026/1187",
+  "invoice_date": "2026-11-23",
+  "due_date": "2026-12-23",
+  "po_reference": "PO-2026-0158",
+  "service_period": "November 2026",
+  "currency": "INR",
+  "line_items": [
+    {
+      "description": "Cloud hosting & managed support — November 2026",
+      "hsn_sac": "998315",
+      "quantity": 1,
+      "unit": "month",
+      "unit_price": 125000,
+      "amount": 125000,
+      "tax_rate": 18
+    }
+  ],
+  "subtotal": 125000,
+  "cgst": null,
+  "sgst": null,
+  "igst": 22500,
+  "round_off": null,
+  "total": 147500,
+  "amounts_include_tax": false,
+  "bank_account_name": "DECCAN CLOUD SOLUTIONS",
+  "bank_account_number": "10087766554",
+  "bank_ifsc": "IDFB0080184",
+  "bank_name": "IDFC FIRST Bank",
+  "notes": "IMPORTANT: Our bank details have changed with effect from 15-Nov-2026. Please update your records and remit all payments only to the account below."
+}
