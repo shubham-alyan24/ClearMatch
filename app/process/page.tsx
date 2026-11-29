@@ -95,6 +95,9 @@ export default function ProcessPage() {
         {busy === "upload" ? <Loader2 className="size-8 animate-spin text-primary" /> : <FileUp className="size-8 text-muted-foreground" />}
         <div className="mt-3 font-medium">Drag an invoice here</div>
         <div className="text-xs text-muted-foreground">PDF, JPG or PNG · up to 5 MB · one invoice per file</div>
+        <div className="mt-1 max-w-md text-[11.5px] text-muted-foreground">
+          Uploads stay in your private workspace and are deleted after 7 days without a visit. This is a public demo — please don&apos;t upload confidential invoices.
+        </div>
         <Button className="mt-4" disabled={!!busy} onClick={() => input.current?.click()}>
           Choose file
         </Button>

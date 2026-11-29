@@ -87,7 +87,8 @@ export async function callJson<T>(opts: {
           model,
           messages: opts.messages,
           temperature: 0,
-          max_completion_tokens: opts.maxTokens ?? 4096,
+          // Long invoices (30+ lines) need room for the full JSON; a truncated answer fails validation.
+          max_completion_tokens: opts.maxTokens ?? 8192,
           response_format: {
             type: "json_schema",
             json_schema: { name: opts.schemaName, schema: opts.jsonSchema, strict: opts.strict ?? true },

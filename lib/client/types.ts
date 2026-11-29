@@ -76,4 +76,6 @@ export interface RunPayload {
   run: RunView;
   events: EventView[];
   actions: ActionView[];
+  /** False when viewing a run that belongs to another visitor's workspace (read-only). */
+  ownWorkspace?: boolean;
 }

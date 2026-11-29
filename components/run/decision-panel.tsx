@@ -18,12 +18,12 @@ const STYLE = {
   REJECTED: { icon: Ban, title: "Rejected — not payable", wrap: "border-bad/40 bg-bad-wash", text: "text-bad-text" },
 } as const;
 
-export function DecisionPanel({ run, actions, onChanged }: { run: RunView; actions: ActionView[]; onChanged: () => void }) {
+export function DecisionPanel({ run, actions, onChanged, canAct = true }: { run: RunView; actions: ActionView[]; onChanged: () => void; canAct?: boolean }) {
   if (!run.decision) return null;
   const s = STYLE[run.decision];
   const Icon = s.icon;
   const naive = run.meta?.naive;
-  const open = run.decision === "NEEDS_REVIEW" && run.reviewState !== "resolved" && run.status === "completed";
+  const open = canAct && run.decision === "NEEDS_REVIEW" && run.reviewState !== "resolved" && run.status === "completed";
   const route = run.route as RouteKey | null;
   return (
     <section className={cn("rounded-xl border-2 p-5", s.wrap)}>
@@ -74,7 +74,12 @@ export function DecisionPanel({ run, actions, onChanged }: { run: RunView; actio
       )}
 
       {open && <ReviewControls run={run} onChanged={onChanged} />}
-      {run.status === "failed" && run.reviewState !== "resolved" && <RetryControl runId={run.id} />}
+      {canAct && run.status === "failed" && run.reviewState !== "resolved" && <RetryControl runId={run.id} />}
+      {!canAct && (
+        <p className="mt-4 rounded-lg border bg-background/80 px-3 py-2 text-[12.5px] text-muted-foreground">
+          You&apos;re viewing an invoice from someone else&apos;s workspace — read-only. Process it from your own inbox to act on it.
+        </p>
+      )}
       {run.vendorEmail && <EmailDraft email={run.vendorEmail} />}
       {actions.length > 0 && (
         <div className="mt-4 space-y-1 border-t border-foreground/10 pt-3 text-[12.5px]">

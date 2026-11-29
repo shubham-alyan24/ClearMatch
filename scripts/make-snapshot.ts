@@ -7,7 +7,7 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { SEED_SAMPLES } from "@/lib/samples";
-import { BASE_URL, PASSCODE, resetDemo, sleep, submitSample, waitForRun } from "./client";
+import { BASE_URL, HEADERS, PASSCODE, resetDemo, sleep, submitSample, waitForRun, WORKSPACE } from "./client";
 
 async function main() {
   console.log(`Building snapshot against ${BASE_URL}`);
@@ -25,7 +25,7 @@ async function main() {
     console.error("Seed batch did not produce the expected decisions — snapshot NOT written.");
     process.exit(1);
   }
-  const res = await fetch(`${BASE_URL}/api/admin/export?passcode=${encodeURIComponent(PASSCODE)}`);
+  const res = await fetch(`${BASE_URL}/api/admin/export?passcode=${encodeURIComponent(PASSCODE)}&workspace=${encodeURIComponent(WORKSPACE)}`, { headers: HEADERS });
   const snapshot = await res.json();
   await writeFile(path.join(process.cwd(), "data", "snapshot.json"), JSON.stringify(snapshot));
   console.log(`Wrote data/snapshot.json (${snapshot.runs.length} runs, ${snapshot.events.length} events).`);

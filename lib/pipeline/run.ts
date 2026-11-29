@@ -43,7 +43,7 @@ interface RunMeta {
 
 /** Re-run the balance and duplicate rules against the ledger as it is right now. */
 async function recheckBeforePosting(ctx: RunContext): Promise<Check[]> {
-  const fresh = await loadReference();
+  const fresh = await loadReference(ctx.workspaceId);
   const ex = ctx.extracted!;
   const found: Check[] = [];
   if (ctx.po) {
@@ -76,7 +76,7 @@ async function act(ctx: RunContext): Promise<{ out: StageOutput; email: VendorEm
   }
   const approved = d.decision === "APPROVED";
   const plan = planLedger(ctx, approved, now);
-  await writeLedger(ctx.runId, plan.invoice, plan.consumption);
+  await writeLedger(ctx.workspaceId ?? "main", ctx.runId, plan.invoice, plan.consumption);
   const ifApproved = planLedger(ctx, true, now);
   const summary = explainDecision(ctx, plan);
   const email = approved ? null : await draftVendorEmail(ctx);
@@ -223,9 +223,11 @@ export async function executeRun(runId: string): Promise<void> {
     const data = await getRunFile(runId);
     if (!data) throw new Error("File missing");
     await ensureSeeded();
-    const ref = await loadReference();
+    const ref = await loadReference(run.workspaceId);
     const ctx: RunContext = {
       runId,
+      workspaceId: run.workspaceId,
+      preferCache: Boolean((run.meta as { preferCache?: boolean } | null)?.preferCache),
       attempt: run.attempt,
       today: todayIso(),
       file: { name: run.fileName, mime: run.mimeType, size: run.fileSize, hash: run.fileHash, bytes: new Uint8Array(Buffer.from(data, "base64")) },
@@ -246,11 +248,12 @@ export async function rerunWithPo(runId: string, poNumber: string): Promise<void
   if (!run || !run.extracted) return;
   try {
     const data = await getRunFile(runId);
-    const ref = await loadReference();
+    const ref = await loadReference(run.workspaceId);
     const prevMeta = (run.meta ?? { policyVersion: POLICY.version }) as RunMeta;
     const priorChecks = ((run.checks ?? []) as RunContext["checks"]).filter((c) => ["receive", "read", "validate"].includes(c.stage));
     const ctx: RunContext = {
       runId,
+      workspaceId: run.workspaceId,
       attempt: run.attempt + 1,
       today: todayIso(),
       file: { name: run.fileName, mime: run.mimeType, size: run.fileSize, hash: run.fileHash, bytes: data ? new Uint8Array(Buffer.from(data, "base64")) : new Uint8Array() },
@@ -290,7 +293,7 @@ export type ReviewAction = "approve" | "reject" | "request_info" | "confirm_po";
 /** Which PO lines an approval would push past what's left (other approved + pending invoices excluded from "left"). */
 async function overageIfApproved(run: RunRow, plan: PoConsumption[]): Promise<string[]> {
   if (!plan.length) return [];
-  const ref = await loadReference();
+  const ref = await loadReference(run.workspaceId);
   const usage = billedByLine(ref, run.id);
   const problems: string[] = [];
   for (const c of plan) {

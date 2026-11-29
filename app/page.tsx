@@ -7,6 +7,7 @@ import { ArrowRight, Search, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DecisionBadge, RouteChip } from "@/components/status";
+import { WelcomeBanner } from "@/components/shell/welcome-banner";
 import { timeAgo, usePoll } from "@/lib/client/use-poll";
 import { formatINR, formatINRCompact } from "@/lib/util/money";
 import { cn } from "@/lib/utils";
@@ -109,6 +110,8 @@ export default function Dashboard() {
           Process an invoice <ArrowRight className="size-4" />
         </Button>
       </div>
+
+      <WelcomeBanner />
 
       <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <Tile label="Invoices processed" value={s ? String(s.processed) : "—"} sub={s?.avgSeconds ? `avg ${s.avgSeconds.toFixed(1)} s per invoice` : undefined} />

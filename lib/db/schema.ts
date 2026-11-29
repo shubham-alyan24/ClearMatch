@@ -56,6 +56,7 @@ export const goodsReceipts = pgTable("goods_receipts", {
 // ── AP ledger: every invoice the process has decided on ──
 export const invoices = pgTable("invoices", {
   id: text("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull().default("main"),
   runId: text("run_id"),
   vendorId: text("vendor_id").notNull(),
   invoiceNumber: text("invoice_number").notNull(),
@@ -74,6 +75,7 @@ export const invoices = pgTable("invoices", {
 
 export const poConsumption = pgTable("po_consumption", {
   id: serial("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull().default("main"),
   invoiceId: text("invoice_id").notNull(),
   poNumber: text("po_number").notNull(),
   lineNo: integer("line_no").notNull(),
@@ -84,6 +86,7 @@ export const poConsumption = pgTable("po_consumption", {
 // ── Process runs: the audit trail of everything the pipeline did ──
 export const runs = pgTable("runs", {
   id: text("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull().default("main"),
   createdAt: ts("created_at").notNull().defaultNow(),
   finishedAt: ts("finished_at"),
   source: text("source").$type<"upload" | "demo" | "seed">().notNull(),
@@ -144,6 +147,20 @@ export const reviewActions = pgTable("review_actions", {
   createdAt: ts("created_at").notNull().defaultNow(),
 });
 
+// ── Sandbox workspaces: each visitor gets an isolated copy of the ledger and run history ──
+export const workspaces = pgTable("workspaces", {
+  id: text("id").primaryKey(),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
+});
+
+// Usage log for rate limits — separate from runs so resetting a workspace doesn't reset its allowance.
+export const usageEvents = pgTable("usage_events", {
+  id: serial("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull(),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
 export const extractionCache = pgTable("extraction_cache", {
   key: text("key").primaryKey(),
   extracted: jsonb("extracted").notNull(),
@@ -167,10 +184,21 @@ export const DDL: string[] = [
   `CREATE INDEX IF NOT EXISTS run_events_run_idx ON run_events (run_id, attempt, seq)`,
   `CREATE INDEX IF NOT EXISTS runs_created_idx ON runs (created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS invoices_vendor_idx ON invoices (vendor_id)`,
+  // v2: sandbox workspaces (existing rows belong to the "main" workspace)
+  `ALTER TABLE runs ADD COLUMN IF NOT EXISTS workspace_id text NOT NULL DEFAULT 'main'`,
+  `ALTER TABLE invoices ADD COLUMN IF NOT EXISTS workspace_id text NOT NULL DEFAULT 'main'`,
+  `ALTER TABLE po_consumption ADD COLUMN IF NOT EXISTS workspace_id text NOT NULL DEFAULT 'main'`,
+  `CREATE INDEX IF NOT EXISTS runs_ws_idx ON runs (workspace_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS invoices_ws_idx ON invoices (workspace_id)`,
+  `CREATE INDEX IF NOT EXISTS po_consumption_ws_idx ON po_consumption (workspace_id)`,
+  `CREATE TABLE IF NOT EXISTS workspaces (id text PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now(), last_seen_at timestamptz NOT NULL DEFAULT now())`,
+  // v3 — created last: its existence means every statement above has run
+  `CREATE TABLE IF NOT EXISTS usage_events (id serial PRIMARY KEY, workspace_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now())`,
+  `CREATE INDEX IF NOT EXISTS usage_events_idx ON usage_events (workspace_id, created_at)`,
 ];
 
 /** Tables cleared by "Reset demo" (the extraction cache survives to save LLM quota). */
 export const RESETTABLE_TABLES = [
   "vendors", "purchase_orders", "po_lines", "goods_receipts", "invoices", "po_consumption",
-  "runs", "run_files", "run_events", "review_actions",
+  "runs", "run_files", "run_events", "review_actions", "workspaces",
 ];

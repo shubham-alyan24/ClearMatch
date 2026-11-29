@@ -7,6 +7,7 @@ import { normalizeDocNumber } from "@/lib/util/normalize";
 import { decide, naiveVerdict } from "./rules/decide";
 import { matchLines, remainingValue, resolvePo } from "./rules/po";
 import { bankChecks, duplicateChecks } from "./rules/risk";
+import { recoverUnlabelledTax } from "./rules/repair";
 import { normalizeTaxInclusive } from "./rules/tax-inclusive";
 import { validateExtraction } from "./rules/validate";
 import { matchVendor, vendorKey } from "./rules/vendor";
@@ -19,7 +20,9 @@ function issues(checks: Check[]): Check[] {
 export function runValidate(ctx: RunContext): StageOutput {
   // Tax embedded vs separated: bring GST-inclusive prices back to taxable values before any check.
   const taxIncl = normalizeTaxInclusive(ctx.extracted!);
-  ctx.extracted = taxIncl.extracted;
+  // Grounded repair of a known AI miss (an unlabelled "Tax" line on non-GST invoices).
+  const repaired = recoverUnlabelledTax(taxIncl.extracted, ctx.inspection?.kind === "digital" ? ctx.inspection.text : "");
+  ctx.extracted = repaired.extracted;
   const ex = ctx.extracted;
   const { checks: ruleChecks, detail } = validateExtraction(ex, {
     buyer: ctx.ref.buyer,
@@ -28,6 +31,15 @@ export function runValidate(ctx: RunContext): StageOutput {
     text: ctx.inspection?.text ?? "",
     hiddenText: ctx.inspection?.hiddenText ?? [],
   });
+  if (repaired.recovered) {
+    ruleChecks.unshift({
+      code: "TAX_FROM_TEXT",
+      stage: "validate",
+      outcome: "info",
+      label: "Tax amount",
+      message: `The AI left out the tax line; the rules found "${repaired.recovered.label}" in the document text, and it exactly fills the gap between subtotal and total, so it was used.`,
+    });
+  }
   const checks: Check[] = taxIncl.inclusive
     ? [
         {

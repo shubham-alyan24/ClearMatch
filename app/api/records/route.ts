@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { loadReference } from "@/lib/db/repo";
-import { ensureInitialized } from "@/lib/server/demo";
+import { workspaceForRequest } from "@/lib/server/workspace";
 
 export async function GET() {
-  await ensureInitialized();
-  return NextResponse.json(await loadReference());
+  const ws = await workspaceForRequest();
+  return NextResponse.json(await loadReference(ws));
 }

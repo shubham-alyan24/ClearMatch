@@ -16,6 +16,10 @@ function passcode(): string {
 
 export const BASE_URL = (process.env.BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
 export const PASSCODE = passcode();
+/** Scripts work in their own sandbox workspace so they never touch a visitor's data. */
+export const WORKSPACE = process.env.WORKSPACE ?? "ws-eval";
+/** Every request: our workspace cookie + the admin header (exempts scripts from the hourly sandbox limit). */
+export const HEADERS: Record<string, string> = { Cookie: `cm_ws=${WORKSPACE}`, "x-admin-passcode": PASSCODE };
 
 export interface RunResponse {
   run: {
@@ -31,11 +35,12 @@ export interface RunResponse {
   events: { stage: string; status: string; summary: string; attempt: number }[];
 }
 
+/** Reset the script's own workspace (with or without the seed history). */
 export async function resetDemo(snapshot: boolean) {
-  const res = await fetch(`${BASE_URL}/api/reset`, {
+  const res = await fetch(`${BASE_URL}/api/workspace/reset`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ passcode: PASSCODE, snapshot }),
+    headers: { "Content-Type": "application/json", ...HEADERS },
+    body: JSON.stringify({ snapshot }),
   });
   if (!res.ok) throw new Error(`reset failed: ${res.status} ${await res.text()}`);
   return res.json();
@@ -47,7 +52,7 @@ export async function submitSample(id: string, source: "demo" | "seed"): Promise
   form.append("file", new Blob([bytes], { type: "application/pdf" }), `${id}.pdf`);
   form.append("source", source);
   form.append("sampleId", id);
-  const res = await fetch(`${BASE_URL}/api/runs`, { method: "POST", body: form });
+  const res = await fetch(`${BASE_URL}/api/runs`, { method: "POST", body: form, headers: HEADERS });
   if (!res.ok) throw new Error(`submit ${id} failed: ${res.status} ${await res.text()}`);
   return ((await res.json()) as { id: string }).id;
 }
@@ -55,7 +60,7 @@ export async function submitSample(id: string, source: "demo" | "seed"): Promise
 export async function waitForRun(runId: string, minAttempt = 1, timeoutMs = 180_000): Promise<RunResponse> {
   const started = Date.now();
   for (;;) {
-    const res = await fetch(`${BASE_URL}/api/runs/${runId}`);
+    const res = await fetch(`${BASE_URL}/api/runs/${runId}`, { headers: HEADERS });
     const body = (await res.json()) as RunResponse;
     if ((body.run.status === "completed" || body.run.status === "failed") && body.run.attempt >= minAttempt) return body;
     if (Date.now() - started > timeoutMs) throw new Error(`run ${runId} timed out (status ${body.run.status})`);
@@ -66,7 +71,7 @@ export async function waitForRun(runId: string, minAttempt = 1, timeoutMs = 180_
 export async function review(runId: string, body: Record<string, unknown>) {
   const res = await fetch(`${BASE_URL}/api/runs/${runId}/review`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...HEADERS },
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`review failed: ${res.status} ${await res.text()}`);

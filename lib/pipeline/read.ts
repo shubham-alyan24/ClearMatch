@@ -6,7 +6,7 @@ import { callJson, LlmUnavailableError, MODELS, type LlmAttempt } from "@/lib/ll
 import { extractPageImages, inspectPdf, MAX_PAGES_READ } from "@/lib/pdf";
 import type { Check, RunContext, StageOutput } from "./types";
 
-export const PROMPT_VERSION = "extract-v2";
+export const PROMPT_VERSION = "extract-v4";
 
 const SYSTEM_PROMPT = `You are the document-reading step of an accounts-payable system at an Indian company. Transcribe ONE vendor tax invoice into the JSON schema.
 
@@ -19,7 +19,10 @@ Rules:
 6. line_items[].tax_rate: the total GST percent for the line (CGST 9% + SGST 9% → 18; IGST 18% → 18). Copy line rates and amounts exactly as printed even when they include GST — never convert them; set amounts_include_tax to true in that case.
 7. cgst, sgst, igst: tax AMOUNTS charged, not rates. round_off: the signed adjustment as printed.
 8. The vendor is the supplier issuing the invoice, not the "Bill To" party.
-9. notes: payment-relevant remarks such as changed bank details or order references; otherwise null.`;
+9. notes: payment-relevant remarks such as changed bank details or order references; otherwise null.
+10. document_type: classify honestly. Quotations, purchase orders, receipts, statements, credit notes and unfilled templates are NOT invoices.
+11. currency is the one field where you map a printed symbol to a code ($ → USD, ₹ → INR); that is reading, not guessing.
+12. Taxes: CGST, SGST and IGST go only in their own fields. Any other printed tax amount (Tax, Sales tax, VAT, foreign GST, cess) goes in other_tax.`;
 
 export async function runReceive(ctx: RunContext): Promise<StageOutput> {
   const checks: Check[] = [];
@@ -27,10 +30,20 @@ export async function runReceive(ctx: RunContext): Promise<StageOutput> {
   if (isImage) {
     ctx.inspection = { kind: "image", pages: 1, text: "", hiddenText: [], visibleChars: 0 };
   } else {
-    const insp = await inspectPdf(ctx.file.bytes);
-    ctx.inspection = { kind: insp.kind, pages: insp.pages, text: insp.text, hiddenText: insp.hiddenText, visibleChars: insp.visibleChars };
-    if (insp.pages > MAX_PAGES_READ) {
-      checks.push({ code: "PAGES_TRUNCATED", stage: "receive", outcome: "info", label: "Pages", message: `${insp.pages} pages — only the first ${MAX_PAGES_READ} are read (one invoice per file).` });
+    try {
+      const insp = await inspectPdf(ctx.file.bytes);
+      ctx.inspection = { kind: insp.kind, pages: insp.pages, text: insp.text, hiddenText: insp.hiddenText, visibleChars: insp.visibleChars };
+      if (insp.pages > MAX_PAGES_READ) {
+        checks.push({ code: "PAGES_TRUNCATED", stage: "receive", outcome: "info", label: "Pages", message: `${insp.pages} pages — only the first ${MAX_PAGES_READ} are read (one invoice per file).` });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err);
+      const reason = /password/i.test(msg)
+        ? "The PDF is password-protected. Ask the vendor for an unprotected copy (or open it and re-save without a password)."
+        : "The file looks like a PDF but can't be opened — it may be damaged or incomplete. Ask the vendor to send it again.";
+      ctx.inspection = { kind: "digital", pages: 0, text: "", hiddenText: [], visibleChars: 0, unreadable: reason };
+      checks.push({ code: "FILE_UNREADABLE", stage: "receive", outcome: "review", route: "request_info", label: "File", message: reason });
+      return { status: "fail", summary: /password/i.test(msg) ? "Password-protected PDF — can't be opened" : "Damaged or unreadable PDF", detail: { sha256: ctx.file.hash, sizeKb: Math.round(ctx.file.size / 1024), error: msg.slice(0, 200) }, checks };
     }
   }
   const seenBefore = ctx.ref.ledger.find((i) => i.fileHash === ctx.file.hash && i.runId !== ctx.runId);
@@ -101,28 +114,31 @@ async function readWithModel(ctx: RunContext): Promise<{ extracted: Extracted; m
 }
 
 export async function runRead(ctx: RunContext): Promise<StageOutput> {
+  if (ctx.inspection?.unreadable) {
+    return { status: "skipped", summary: "Skipped — the file couldn't be opened", detail: {}, checks: [] };
+  }
   const key = `${ctx.file.hash}:${PROMPT_VERSION}`;
   const method = ctx.inspection!.kind === "digital" ? "text" : "vision";
-  const preferCache = process.env.EXTRACTION_CACHE === "prefer";
+  const preferCache = process.env.EXTRACTION_CACHE === "prefer" || Boolean(ctx.preferCache);
   let failure: string | null = null;
   let attempts: LlmAttempt[] = [];
 
   if (preferCache) {
     const cached = await getCachedExtraction(key);
-    if (cached) return useExtraction(ctx, ExtractedSchema.parse(cached.extracted), { model: cached.model, ms: 0, tokens: 0, attempts: [], method, cached: true, cacheReason: "development cache" });
+    if (cached) return acceptExtraction(ctx, ExtractedSchema.parse(cached.extracted), { model: cached.model, ms: 0, tokens: 0, attempts: [], method, cached: true, cacheReason: ctx.preferCache ? "the public demo has used today's AI budget, so this demo-inbox invoice reuses its earlier reading" : "development cache" });
   }
   try {
     const res = await readWithModel(ctx);
     const extracted = normalizeExtraction(res.extracted);
     await putCachedExtraction(key, extracted, res.model);
-    return useExtraction(ctx, extracted, { ...res, cached: false });
+    return acceptExtraction(ctx, extracted, { ...res, cached: false });
   } catch (err) {
     failure = err instanceof Error ? err.message : String(err);
     attempts = err instanceof LlmUnavailableError ? err.attempts : [];
   }
   const cached = await getCachedExtraction(key);
   if (cached) {
-    return useExtraction(ctx, ExtractedSchema.parse(cached.extracted), { model: cached.model, ms: 0, tokens: 0, attempts, method, cached: true, cacheReason: `AI provider unavailable (${failure?.slice(0, 120)}); reused the last good reading of this identical file` });
+    return acceptExtraction(ctx, ExtractedSchema.parse(cached.extracted), { model: cached.model, ms: 0, tokens: 0, attempts, method, cached: true, cacheReason: `AI provider unavailable (${failure?.slice(0, 120)}); reused the last good reading of this identical file` });
   }
   return {
     status: "fail",
@@ -132,7 +148,7 @@ export async function runRead(ctx: RunContext): Promise<StageOutput> {
   };
 }
 
-function useExtraction(
+function acceptExtraction(
   ctx: RunContext,
   extracted: Extracted,
   meta: { model: string; ms: number; tokens: number; attempts: LlmAttempt[]; method: "text" | "vision"; cached: boolean; cacheReason?: string },

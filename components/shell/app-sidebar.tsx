@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { BookOpen, Database, Inbox, LayoutDashboard, ScanLine } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { WorkspaceChip } from "./workspace-chip";
 
 const NAV = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
@@ -42,10 +43,13 @@ export function AppSidebar() {
           );
         })}
       </nav>
-      <div className="mt-auto rounded-lg border bg-background p-3 text-[11.5px] leading-relaxed text-muted-foreground">
-        <div className="mb-1 font-medium text-foreground">Kestrel Living Pvt Ltd</div>
-        Buyer GSTIN 29AAJCK4821M1Z1 · Bengaluru
-        <div className="mt-2 border-t pt-2">AI reads · rules decide · people own exceptions</div>
+      <div className="mt-auto space-y-2">
+        <WorkspaceChip />
+        <div className="rounded-lg border bg-background p-3 text-[11.5px] leading-relaxed text-muted-foreground">
+          <div className="mb-1 font-medium text-foreground">Kestrel Living Pvt Ltd</div>
+          Demo buyer · GSTIN 29AAJCK4821M1Z1 · Bengaluru
+          <div className="mt-2 border-t pt-2">AI reads · rules decide · people own exceptions</div>
+        </div>
       </div>
     </aside>
   );

@@ -2,6 +2,7 @@ import { after, NextResponse, type NextRequest } from "next/server";
 import { addReviewAction, createRun, getRun, getRunFile, updateRun } from "@/lib/db/repo";
 import { executeRun } from "@/lib/pipeline/run";
 import { newRunId } from "@/lib/server/demo";
+import { checkUsage, currentWorkspaceId } from "@/lib/server/workspace";
 
 export const maxDuration = 300;
 
@@ -10,13 +11,19 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
   const { id } = await params;
   const run = await getRun(id);
   if (!run) return NextResponse.json({ error: "Run not found" }, { status: 404 });
+  if (run.workspaceId !== (await currentWorkspaceId())) {
+    return NextResponse.json({ error: "This invoice belongs to another workspace." }, { status: 403 });
+  }
   if (run.status !== "failed") return NextResponse.json({ error: "Only runs that failed or timed out can be retried." }, { status: 409 });
+  const usage = await checkUsage(run.workspaceId);
+  if (!usage.ok) return NextResponse.json({ error: usage.error }, { status: 429 });
   const data = await getRunFile(id);
   if (!data) return NextResponse.json({ error: "The original file isn't stored for this run — upload it again." }, { status: 409 });
 
   const newId = newRunId();
   await createRun({
     id: newId,
+    workspaceId: run.workspaceId,
     source: run.source,
     sampleId: run.sampleId,
     fileName: run.fileName,

@@ -15,7 +15,7 @@ async function main() {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
-  page.on("console", (m) => m.type() === "error" && errors.push(`console: ${m.text()}`));
+  page.on("console", (m) => m.type() === "error" && errors.push(`console: ${m.text()} @ ${page.url()}`));
 
   await page.goto(`${BASE}/`, { waitUntil: "load" });
   await page.waitForTimeout(1500);
@@ -44,6 +44,18 @@ async function main() {
   await page.goto(`${BASE}/review`, { waitUntil: "load" });
   await page.waitForTimeout(800);
   await page.screenshot({ path: path.join(OUT, "7-review.png"), fullPage: true });
+  const runUrl = page.url();
+
+  // Phone-sized pass: dashboard and a run page
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  phone.on("pageerror", (e) => errors.push(`phone pageerror: ${e.message}`));
+  await phone.goto(`${BASE}/`, { waitUntil: "load" });
+  await phone.waitForTimeout(2000);
+  await phone.screenshot({ path: path.join(OUT, "8-phone-dashboard.png"), fullPage: true });
+  await phone.goto(`${BASE}/process`, { waitUntil: "load" });
+  await phone.waitForTimeout(800);
+  await phone.screenshot({ path: path.join(OUT, "9-phone-process.png") });
+  void runUrl;
 
   await browser.close();
   console.log(errors.length ? errors.join("\n") : "no browser errors");

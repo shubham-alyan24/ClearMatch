@@ -35,7 +35,7 @@ async function create(): Promise<DbState> {
 
 async function migrate(db: DB): Promise<void> {
   // One round-trip on warm databases: skip DDL when the newest table already exists.
-  const res = (await db.execute(sql.raw(`SELECT to_regclass('public.extraction_cache') IS NOT NULL AS ready`))) as unknown as
+  const res = (await db.execute(sql.raw(`SELECT to_regclass('public.usage_events') IS NOT NULL AS ready`))) as unknown as
     | { rows?: { ready: boolean }[] }
     | { ready: boolean }[];
   const rows = Array.isArray(res) ? res : (res.rows ?? []);

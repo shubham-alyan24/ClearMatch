@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, ChevronDown, FileText, RotateCcw } from "lucide-react";
+import { ArrowLeft, ChevronDown, Download, FileText, RotateCcw } from "lucide-react";
 import { ByTag, DecisionBadge, StageIcon } from "@/components/status";
 import { STAGES } from "@/lib/pipeline/types";
 import type { EventView, RunPayload } from "@/lib/client/types";
@@ -46,6 +46,7 @@ export function RunViewPage({ id }: { id: string }) {
   if (!data) return <div className="p-8 text-muted-foreground">Loading run…</div>;
 
   const { run, actions } = data;
+  const own = data.ownWorkspace !== false;
   const elapsed = ((run.finishedAt ? new Date(run.finishedAt).getTime() : now) - new Date(run.createdAt).getTime()) / 1000;
   const doneCount = STAGES.filter((s) => {
     const e = byStage.get(s.key);
@@ -70,6 +71,11 @@ export function RunViewPage({ id }: { id: string }) {
           {run.total !== null && <span className="text-sm font-semibold text-foreground">{formatINR(run.total)}</span>}
           <span>{live ? `Running · ${elapsed.toFixed(1)}s` : `Finished in ${elapsed.toFixed(1)}s`}</span>
           <span className="font-mono">{run.id}</span>
+          {!live && (
+            <a href={`/api/runs/${run.id}/export`} className="inline-flex items-center gap-1 text-primary hover:underline" title="Everything that was read, checked, decided and done — as JSON">
+              <Download className="size-3.5" /> Audit record
+            </a>
+          )}
         </div>
       </div>
 
@@ -91,7 +97,7 @@ export function RunViewPage({ id }: { id: string }) {
 
         <div className="space-y-4">
           {run.status === "completed" || run.status === "failed" ? (
-            <DecisionPanel run={run} actions={actions} onChanged={refresh} />
+            <DecisionPanel run={run} actions={actions} onChanged={refresh} canAct={own} />
           ) : (
             <div className="rounded-xl border bg-card p-4">
               <div className="flex items-center justify-between text-sm">

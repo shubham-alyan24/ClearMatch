@@ -54,3 +54,16 @@ export function checkGstin(raw: string | null | undefined): GstinCheck {
 }
 
 export const IFSC_PATTERN = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+
+/** "Karnataka (29)", "29-Karnataka", "GUJARAT" → "29", "24". Null if no state can be recognised. */
+export function stateCodeFromText(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const code = text.match(/\b(\d{2})\b/)?.[1];
+  if (code && STATE_NAMES[code]) return code;
+  const lower = text.toLowerCase();
+  const byLength = Object.entries(STATE_NAMES).sort((a, b) => b[1].length - a[1].length);
+  for (const [c, name] of byLength) {
+    if (lower.includes(name.toLowerCase())) return c;
+  }
+  return null;
+}

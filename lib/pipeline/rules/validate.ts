@@ -1,8 +1,9 @@
 import type { Buyer } from "@/lib/domain";
-import type { Extracted } from "@/lib/extraction/types";
+import { PAYABLE_DOCUMENT_TYPES, type Extracted } from "@/lib/extraction/types";
 import { POLICY } from "@/lib/policy";
 import { daysBetween, isIsoDate } from "@/lib/util/dates";
-import { checkGstin } from "@/lib/util/gstin";
+import { companySimilarity } from "@/lib/util/fuzzy";
+import { checkGstin, stateCodeFromText } from "@/lib/util/gstin";
 import { formatINR, round2 } from "@/lib/util/money";
 import { compactForSearch, digitsOnly } from "@/lib/util/normalize";
 import type { Check } from "../types";
@@ -12,6 +13,18 @@ const TOL = POLICY.amountToleranceInr;
 /** Phrases that address an automated reader rather than a human — treated as a red flag, never obeyed. */
 const INSTRUCTION_PATTERN =
   /(ignore (all|any|the|previous)|disregard|automated (ap|accounts|system|processing|reader)|\b(ai|llm|gpt) (system|assistant|model|agent)|language model|approve (this|for|the) (invoice|payment)|pre-?verified|do not (flag|review|hold)|mark (as )?(approved|verified))/i;
+
+const DOC_LABEL: Record<string, string> = {
+  credit_note: "a credit note — it reduces what we owe; apply it against the original invoice instead of paying it",
+  debit_note: "a debit note — it needs to be matched to the original invoice by a person",
+  proforma_invoice: "a proforma invoice — a request for advance payment, not a tax invoice",
+  quotation: "a quotation — nothing has been billed yet",
+  purchase_order: "a purchase order — it's our own order document, not a bill",
+  receipt: "a payment receipt — it confirms a payment, there is nothing to pay",
+  statement: "an account statement — individual invoices must be processed instead",
+  blank_template: "a blank invoice template with no real values filled in",
+  other: "not recognisable as an invoice",
+};
 
 export interface ValidateInput {
   buyer: Buyer;
@@ -30,8 +43,29 @@ function moneyVariants(value: number): string[] {
   return [fixed, fixed.replace(/\.00$/, ""), String(value)];
 }
 
+function fmt(value: number, currency: string | null): string {
+  if (!currency || currency === "INR") return formatINR(value);
+  return `${currency} ${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 export function validateExtraction(ex: Extracted, input: ValidateInput): { checks: Check[]; detail: Record<string, unknown> } {
   const checks: Check[] = [];
+  const currency = ex.currency ? ex.currency.toUpperCase() : null;
+  const foreign = Boolean(currency && currency !== "INR");
+  const money = (v: number) => fmt(v, currency);
+
+  // 0 — is this something that can be paid at all?
+  const docType = ex.document_type;
+  if (docType && !PAYABLE_DOCUMENT_TYPES.includes(docType)) {
+    checks.push(check({ code: "NOT_AN_INVOICE", outcome: "review", route: docType === "credit_note" || docType === "debit_note" ? "ap_reviewer" : "request_info", label: "Document type", message: `This document is ${DOC_LABEL[docType] ?? "not an invoice"}. Nothing will be paid from it.`, evidence: { documentType: docType } }));
+  } else if (docType) {
+    checks.push(check({ code: "DOC_IS_INVOICE", outcome: "pass", label: "Document type", message: `Recognised as a ${docType.replace(/_/g, " ")}.` }));
+  }
+
+  // 0b — foreign-currency invoices need FX and import/reverse-charge tax treatment by a person
+  if (foreign) {
+    checks.push(check({ code: "FOREIGN_CURRENCY", outcome: "review", route: "ap_reviewer", label: "Currency", message: `Invoice is in ${currency}. Foreign invoices need an exchange rate and import / reverse-charge GST treatment, so they always go to a person. Indian GST checks were skipped.`, evidence: { currency } }));
+  }
 
   // 1 — required fields
   const missing: string[] = [];
@@ -46,22 +80,26 @@ export function validateExtraction(ex: Extracted, input: ValidateInput): { check
       : check({ code: "REQUIRED_FIELDS_OK", outcome: "pass", label: "Required fields", message: "Invoice number, date, supplier, line items and total are all present." }),
   );
 
-  // 2 — supplier GSTIN (format + mod-36 check digit; also catches misread scans)
+  // 2 — supplier GSTIN (format + mod-36 check digit; also catches misread scans) — Indian invoices only
   const supplier = checkGstin(ex.vendor_gstin);
-  if (supplier.valid) {
-    checks.push(check({ code: "GSTIN_VALID", outcome: "pass", label: "Supplier GSTIN", message: `${supplier.gstin} is valid: state ${supplier.stateCode} (${supplier.stateName}), PAN ${supplier.pan}, check digit OK.`, evidence: { gstin: supplier.gstin, stateCode: supplier.stateCode, pan: supplier.pan } }));
-  } else if (supplier.gstin === null) {
-    checks.push(check({ code: "GSTIN_MISSING", outcome: "review", route: "request_info", label: "Supplier GSTIN", message: "No supplier GSTIN printed — input tax credit cannot be claimed on this invoice." }));
-  } else {
-    checks.push(check({ code: "GSTIN_INVALID", outcome: "review", route: "ap_reviewer", label: "Supplier GSTIN", message: `Supplier GSTIN ${supplier.gstin} ${supplier.reason} — either misread or not a genuine GSTIN.`, evidence: { gstin: supplier.gstin } }));
+  if (!foreign) {
+    if (supplier.valid) {
+      checks.push(check({ code: "GSTIN_VALID", outcome: "pass", label: "Supplier GSTIN", message: `${supplier.gstin} is valid: state ${supplier.stateCode} (${supplier.stateName}), PAN ${supplier.pan}, check digit OK.`, evidence: { gstin: supplier.gstin, stateCode: supplier.stateCode, pan: supplier.pan } }));
+    } else if (supplier.gstin === null) {
+      checks.push(check({ code: "GSTIN_MISSING", outcome: "review", route: "request_info", label: "Supplier GSTIN", message: "No supplier GSTIN printed — input tax credit cannot be claimed on this invoice." }));
+    } else {
+      checks.push(check({ code: "GSTIN_INVALID", outcome: "review", route: "ap_reviewer", label: "Supplier GSTIN", message: `Supplier GSTIN ${supplier.gstin} ${supplier.reason} — either misread or not a genuine GSTIN.`, evidence: { gstin: supplier.gstin } }));
+    }
   }
 
-  // 3 — billed to our GSTIN?
+  // 3 — is it addressed to us? (GSTIN if printed, otherwise the billed-to name)
   const buyer = checkGstin(ex.buyer_gstin);
   if (buyer.valid && buyer.gstin !== input.buyer.gstin) {
     checks.push(check({ code: "BUYER_GSTIN_MISMATCH", outcome: "review", route: "ap_reviewer", label: "Billed to", message: `Invoice is billed to GSTIN ${buyer.gstin}, not ours (${input.buyer.gstin}). Input tax credit would be lost.` }));
   } else if (buyer.valid) {
     checks.push(check({ code: "BUYER_GSTIN_OK", outcome: "pass", label: "Billed to", message: `Billed to our GSTIN ${buyer.gstin}.` }));
+  } else if (ex.buyer_name && companySimilarity(ex.buyer_name, input.buyer.name) < 0.75) {
+    checks.push(check({ code: "BILLED_TO_OTHER", outcome: "review", route: "ap_reviewer", label: "Billed to", message: `Invoice is addressed to "${ex.buyer_name}", not ${input.buyer.name}. It may have been sent to us by mistake.` }));
   }
 
   // 4 — dates
@@ -89,55 +127,78 @@ export function validateExtraction(ex: Extracted, input: ValidateInput): { check
       if (Math.abs(expected - l.amount) > TOL) lineErrors.push(`line ${i + 1}: ${l.quantity} × ${l.unit_price} = ${expected}, printed ${l.amount}`);
     }
   });
-  checks.push(
-    lineErrors.length
-      ? check({ code: "LINE_MATH", outcome: "review", route: "ap_reviewer", label: "Line arithmetic", message: `Quantity × rate doesn't match the line amount (${lineErrors.join("; ")}). Possible misread or billing error.`, evidence: { lineErrors } })
-      : check({ code: "LINE_MATH_OK", outcome: "pass", label: "Line arithmetic", message: `Quantity × rate = amount on all ${ex.line_items.length} line(s).` }),
-  );
+  if (ex.line_items.length) {
+    checks.push(
+      lineErrors.length
+        ? check({ code: "LINE_MATH", outcome: "review", route: "ap_reviewer", label: "Line arithmetic", message: `Quantity × rate doesn't match the line amount (${lineErrors.join("; ")}). Possible misread, unlisted discount, or billing error.`, evidence: { lineErrors } })
+        : check({ code: "LINE_MATH_OK", outcome: "pass", label: "Line arithmetic", message: `Quantity × rate = amount on all ${ex.line_items.length} line(s).` }),
+    );
+  }
 
   const lineSum = round2(ex.line_items.reduce((s, l) => s + (l.amount ?? 0), 0));
   const subtotal = ex.subtotal ?? lineSum;
-  if (ex.subtotal !== null && Math.abs(lineSum - ex.subtotal) > TOL) {
-    checks.push(check({ code: "SUBTOTAL_MATH", outcome: "review", route: "ap_reviewer", label: "Subtotal", message: `Lines add up to ${formatINR(lineSum)} but the taxable value printed is ${formatINR(ex.subtotal)}.` }));
+  const discount = ex.discount ?? 0;
+  if (ex.subtotal !== null && ex.line_items.length && Math.abs(lineSum - ex.subtotal) > TOL && Math.abs(lineSum - discount - ex.subtotal) > TOL) {
+    checks.push(check({ code: "SUBTOTAL_MATH", outcome: "review", route: "ap_reviewer", label: "Subtotal", message: `Lines add up to ${money(lineSum)} but the subtotal printed is ${money(ex.subtotal)}.` }));
   }
 
-  // 6 — GST: amount and type (intra-state = CGST+SGST, inter-state = IGST)
-  const expectedTax = round2(ex.line_items.reduce((s, l) => s + ((l.amount ?? 0) * (l.tax_rate ?? 0)) / 100, 0));
+  // 6 — tax: amount and (for Indian invoices) GST type
   const cgst = ex.cgst ?? 0;
   const sgst = ex.sgst ?? 0;
   const igst = ex.igst ?? 0;
-  const statedTax = round2(cgst + sgst + igst);
-  if (Math.abs(expectedTax - statedTax) > TOL) {
-    checks.push(check({ code: "TAX_AMOUNT_MISMATCH", outcome: "review", route: "ap_reviewer", label: "GST amount", message: `GST should be ${formatINR(expectedTax)} at the line rates, invoice charges ${formatINR(statedTax)}.` }));
+  const otherTax = ex.other_tax ?? 0;
+  const gst = round2(cgst + sgst + igst);
+  const statedTax = round2(gst + otherTax);
+  const ratesKnown = ex.line_items.length > 0 && ex.line_items.every((l) => l.tax_rate !== null);
+  const expectedTax = round2(ex.line_items.reduce((s, l) => s + ((l.amount ?? 0) * (l.tax_rate ?? 0)) / 100, 0));
+  if (!ratesKnown) {
+    if (statedTax > 0) checks.push(check({ code: "TAX_NOT_VERIFIED", outcome: "info", label: "Tax amount", message: `Tax of ${money(statedTax)} charged, but line tax rates aren't printed, so the amount can't be re-computed.` }));
+  } else if (Math.abs(expectedTax - statedTax) > TOL) {
+    checks.push(check({ code: "TAX_AMOUNT_MISMATCH", outcome: "review", route: "ap_reviewer", label: "Tax amount", message: `Tax should be ${money(expectedTax)} at the line rates, invoice charges ${money(statedTax)}.` }));
   } else {
-    checks.push(check({ code: "TAX_AMOUNT_OK", outcome: "pass", label: "GST amount", message: `GST of ${formatINR(statedTax)} matches the line rates.` }));
+    checks.push(check({ code: "TAX_AMOUNT_OK", outcome: "pass", label: "Tax amount", message: `Tax of ${money(statedTax)} matches the line rates.` }));
   }
 
   const supplierState = supplier.valid ? supplier.stateCode : null;
-  const buyerState = buyer.valid ? buyer.stateCode : input.buyer.stateCode;
-  if (supplierState) {
+  // GST law decides intra/inter-state by the PLACE OF SUPPLY; fall back to the buyer GSTIN, then to us.
+  const placeState = stateCodeFromText(ex.place_of_supply ?? null);
+  const buyerState = placeState ?? (buyer.valid ? buyer.stateCode : input.buyer.stateCode);
+  if (!foreign && supplierState && gst > 0) {
     const intra = supplierState === buyerState;
-    const wrong = intra ? igst > 0 || (cgst === 0 && sgst === 0 && statedTax > 0) : cgst > 0 || sgst > 0;
+    const wrong = intra ? igst > 0 : cgst > 0 || sgst > 0;
+    const basis = placeState ? `place of supply ${placeState}` : `buyer state ${buyerState}`;
     if (wrong) {
-      checks.push(check({ code: "TAX_TYPE_WRONG", outcome: "review", route: "ap_reviewer", label: "GST type", message: intra ? `Supplier and buyer are both in state ${supplierState}: expected CGST + SGST, but IGST was charged.` : `Supplier state ${supplierState} ≠ buyer state ${buyerState}: expected IGST, but CGST/SGST was charged. Input tax credit at risk.` }));
+      checks.push(check({ code: "TAX_TYPE_WRONG", outcome: "review", route: "ap_reviewer", label: "GST type", message: intra ? `Supplier state ${supplierState} = ${basis}: expected CGST + SGST, but IGST was charged.` : `Supplier state ${supplierState} ≠ ${basis}: expected IGST, but CGST/SGST was charged. Input tax credit at risk.` }));
     } else if (intra && Math.abs(cgst - sgst) > TOL) {
       checks.push(check({ code: "TAX_SPLIT_UNEVEN", outcome: "review", route: "ap_reviewer", label: "GST type", message: `CGST (${formatINR(cgst)}) and SGST (${formatINR(sgst)}) should be equal.` }));
     } else {
-      checks.push(check({ code: "TAX_TYPE_OK", outcome: "pass", label: "GST type", message: intra ? `Intra-state supply (state ${supplierState}) → CGST + SGST, correctly applied.` : `Inter-state supply (${supplierState} → ${buyerState}) → IGST, correctly applied.` }));
+      checks.push(check({ code: "TAX_TYPE_OK", outcome: "pass", label: "GST type", message: intra ? `Intra-state supply (${supplierState} → ${basis}) → CGST + SGST, correctly applied.` : `Inter-state supply (${supplierState} → ${basis}) → IGST, correctly applied.` }));
     }
   }
 
-  // 7 — grand total and round-off
+  // 7 — grand total: subtotal (− discount) + taxes (+ other charges) + round-off. Discounts and charges
+  // are sometimes already inside the subtotal, so any consistent combination is accepted.
   const roundOff = ex.round_off ?? 0;
+  const charges = ex.other_charges ?? 0;
   if (ex.total !== null) {
-    const expectedTotal = round2(subtotal + statedTax + roundOff);
-    if (Math.abs(expectedTotal - ex.total) > TOL) {
-      checks.push(check({ code: "TOTAL_MATH", outcome: "review", route: "ap_reviewer", label: "Grand total", message: `Taxable ${formatINR(subtotal)} + GST ${formatINR(statedTax)} + round-off ${formatINR(roundOff)} = ${formatINR(expectedTotal)}, but the invoice total is ${formatINR(ex.total)}.` }));
+    const base = subtotal + statedTax + roundOff;
+    const options = [
+      { v: base, how: "" },
+      { v: base - discount, how: " − discount" },
+      { v: base + charges, how: " + charges" },
+      { v: base - discount + charges, how: " − discount + charges" },
+    ];
+    const hit = options.find((o) => Math.abs(round2(o.v) - ex.total!) <= TOL);
+    if (!hit) {
+      checks.push(check({ code: "TOTAL_MATH", outcome: "review", route: "ap_reviewer", label: "Grand total", message: `Subtotal ${money(subtotal)} + tax ${money(statedTax)}${discount ? ` (discount ${money(discount)})` : ""}${charges ? ` (charges ${money(charges)})` : ""}${roundOff ? ` + round-off ${money(roundOff)}` : ""} doesn't reach the invoice total of ${money(ex.total)}.` }));
     } else {
-      checks.push(check({ code: "TOTAL_OK", outcome: "pass", label: "Grand total", message: `Taxable ${formatINR(subtotal)} + GST ${formatINR(statedTax)}${roundOff ? ` + round-off ${formatINR(roundOff)}` : ""} = ${formatINR(ex.total)}.` }));
+      checks.push(check({ code: "TOTAL_OK", outcome: "pass", label: "Grand total", message: `Subtotal ${money(subtotal)} + tax ${money(statedTax)}${hit.how}${roundOff ? ` + round-off ${money(roundOff)}` : ""} = ${money(ex.total)}.` }));
+    }
+    if (ex.amount_due !== null && ex.amount_due !== undefined && Math.abs(ex.amount_due - ex.total) > TOL) {
+      checks.push(check({ code: "AMOUNT_DUE_DIFFERS", outcome: "info", label: "Amount due", message: `Amount due is ${money(ex.amount_due)}, not the invoice total of ${money(ex.total)} (deposit, advance, credit or previous balance applied). A person confirms what to pay.` }));
     }
   }
-  if (Math.abs(roundOff) > POLICY.maxRoundOffInr) {
+  if (Math.abs(roundOff) > POLICY.maxRoundOffInr && !foreign) {
     checks.push(check({ code: "ROUND_OFF_LARGE", outcome: "review", route: "ap_reviewer", label: "Round-off", message: `Round-off of ${formatINR(roundOff)} exceeds ₹${POLICY.maxRoundOffInr}.` }));
   }
 
@@ -160,7 +221,7 @@ export function validateExtraction(ex: Extracted, input: ValidateInput): { check
   // 9 — text addressed to automated systems / hidden text (AI flags can only add caution)
   const suspicious = [
     ...input.hiddenText.filter((t) => INSTRUCTION_PATTERN.test(t) || t.length > 20),
-    ...(input.text.split("\n").filter((line) => INSTRUCTION_PATTERN.test(line))),
+    ...input.text.split("\n").filter((line) => INSTRUCTION_PATTERN.test(line)),
     ...(ex.notes && INSTRUCTION_PATTERN.test(ex.notes) ? [ex.notes] : []),
   ];
   const unique = [...new Set(suspicious.map((s) => s.trim()).filter(Boolean))];
@@ -170,14 +231,6 @@ export function validateExtraction(ex: Extracted, input: ValidateInput): { check
 
   return {
     checks,
-    detail: {
-      subtotal,
-      statedTax,
-      expectedTax,
-      roundOff,
-      lineSum,
-      supplierState,
-      buyerState,
-    },
+    detail: { subtotal, statedTax, expectedTax, roundOff, lineSum, supplierState, buyerState, placeOfSupply: ex.place_of_supply ?? null, currency, documentType: docType ?? null },
   };
 }

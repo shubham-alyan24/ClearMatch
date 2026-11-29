@@ -72,7 +72,15 @@ Every run also shows what a **basic 3-check automation** (PO exists · total wit
 - **Reviewer overrides are explicit:** approving something that exceeds what is left on the PO is refused unless the reviewer confirms, and the override is recorded in the audit trail.
 - **Stuck runs:** a run with no activity for 6 minutes (for example, the server hit its time limit) is handed to a person with a Retry button. A run that did not finish can never be approved.
 
-## 8. Trade-offs I made deliberately
+## 8. Public sandbox and real-world robustness
+
+**Sandbox.** A proxy gives every new browser a random workspace cookie before any page loads. Runs, the ledger and PO consumption are scoped to the workspace; reference data (vendors, POs, receipts) is shared and read-only. A new workspace gets its own copy of the seed history with fresh ids. Anyone can view a run by link, but only its own workspace can act on it. Idle workspaces are deleted after 7 days.
+
+**Abuse protection.** 12 invoices per workspace per hour and 150 per day overall, counted from a usage log that a workspace reset doesn't clear. When the daily AI budget is gone, demo-inbox invoices still run from cached readings (clearly labelled), so the demo can't be broken by other visitors.
+
+**Real-world testing.** Public sample invoices and deliberately awkward files exposed gaps that synthetic data hid; each became a rule: document-type gate, foreign-currency routing, place-of-supply GST logic, billed-to-someone-else check, tolerant totals (discount / shipping / other tax), grounded recovery of a missed tax line, clear messages for protected/damaged PDFs and HEIC photos, and room for long invoices.
+
+## 9. Trade-offs I made deliberately
 
 - **Polling over websockets/SSE:** robust on serverless, survives refresh; 600 ms is "live" for a human.
 - **Rules in code, not in the LLM:** explainable to an auditor and a non-technical buyer; testable (golden tests run every scenario without AI).
@@ -80,11 +88,11 @@ Every run also shows what a **basic 3-check automation** (PO exists · total wit
 - **India/GST context:** gives real deterministic checks (GSTIN check digit, intra/inter-state tax type). The engine is jurisdiction-pluggable.
 - **Scope cuts:** no email ingestion (one webhook away), no ERP write-back, no multi-currency, one invoice per file.
 
-## 9. What I'd build next
+## 10. What I'd build next
 
 Email-in (forward-to address), ERP/accounting export (payment file using master bank details only), approval matrix by amount, credit-note matching, vendor-specific learned layouts, per-tenant policy editor, GST portal / IRN verification, MSME 45-day payment rule.
 
-## 10. Proof it works
+## 11. Proof it works
 
-- `npm test` — 28 tests, including the golden replay of all 14 invoices and the budget-reservation behaviour.
+- `npm test` — 35 tests: golden replay of all 14 invoices, budget reservation, and the real-world validation rules.
 - `npm run eval` — all 8 inbox scenarios pass end-to-end with real AI; extraction 104/104 key fields correct.

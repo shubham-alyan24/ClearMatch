@@ -83,6 +83,8 @@ export interface Inspection {
   text: string;
   hiddenText: string[];
   visibleChars: number;
+  /** Set when the file can't be opened (password-protected, damaged) — reading is skipped. */
+  unreadable?: string;
 }
 
 export interface ReadMeta {
@@ -96,6 +98,10 @@ export interface ReadMeta {
 
 export interface RunContext {
   runId: string;
+  /** Sandbox workspace this run belongs to (its ledger and PO consumption are separate). */
+  workspaceId?: string;
+  /** Use the cached reading of an identical file when available (demo budget protection). */
+  preferCache?: boolean;
   attempt: number;
   today: string;
   file: { name: string; mime: string; size: number; hash: string; bytes: Uint8Array };

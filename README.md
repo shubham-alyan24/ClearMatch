@@ -35,6 +35,26 @@ Scenarios 2–5 are the four designed edge cases; 6–8 demonstrate cases the br
 
 All companies, GSTINs and bank accounts are fictional.
 
+## Public sandbox
+
+Anyone can try the live app without signing up:
+
+- **Private workspace per browser.** Each visitor gets their own copy of the starting history (a cookie identifies the workspace). Nobody sees anyone else's uploads; a run link can be shared read-only.
+- **Reset my workspace** (sidebar or Records) restores the starting history — no passcode, it only touches your own workspace.
+- **Retention:** workspaces unused for 7 days are deleted with their uploads.
+- **Usage limits** protect the free AI tier: 12 invoices per workspace per hour, 150 per day for the whole demo (`LIMIT_PER_HOUR`, `LIMIT_PER_DAY`). When the daily budget is used up, demo-inbox invoices keep working from their cached readings.
+- **Audit record:** every finished run can be downloaded as JSON — what was read, every check, every stage and every human action.
+
+## Real-world robustness
+
+Tested on public sample invoices (Amazon India tax invoices, blank GST templates, US/AU invoices including Microsoft's Contoso sample) and awkward files (credit note, quotation, 40-line invoice, password-protected PDF, iPhone HEIC, phone photo):
+
+- Documents that aren't invoices (credit notes, quotations, receipts, statements, blank templates) are recognised and never paid.
+- Foreign-currency invoices get one clear reason (needs FX and import/reverse-charge treatment) instead of misleading GST findings.
+- GST type is judged by the printed **place of supply**; invoices addressed to someone else are flagged.
+- Totals tolerate discounts, shipping and non-GST taxes; a tax line the AI misses is recovered from the PDF text only when it exactly fills the gap.
+- Password-protected or damaged PDFs and HEIC photos get a clear, actionable message.
+
 ## Run locally
 
 Requires Node 22 and a free Groq API key.
@@ -60,6 +80,7 @@ npm run dev            # http://localhost:3000 — uses an embedded Postgres (PG
 | `DATABASE_URL` | production | Neon Postgres. If unset, PGlite (local file DB) is used |
 | `ADMIN_PASSCODE` | recommended | Protects *Reset demo*. Local default `kestrel`; the live deployment uses a private passcode |
 | `EXTRACTION_CACHE` | optional | `prefer` reuses cached readings in development to save quota |
+| `LIMIT_PER_HOUR` / `LIMIT_PER_DAY` | optional | Sandbox usage limits (defaults 12 per workspace per hour, 150 per day overall) |
 
 ## Deploy (free)
 

@@ -20,6 +20,7 @@ const VENDOR_FACING: Record<string, string> = {
   MISSING_FIELDS: "ask for a corrected invoice that includes the missing details",
   GSTIN_MISSING: "ask for a corrected tax invoice that shows their GSTIN",
   PO_MISSING: "ask them to confirm the purchase order number for this invoice",
+  NOT_AN_INVOICE: "explain that the document received is not a tax invoice and ask them to send the tax invoice",
 };
 const NEVER_EMAIL = new Set(["BANK_DETAILS_CHANGED", "INSTRUCTION_TEXT", "VENDOR_BLOCKED", "VENDOR_UNKNOWN", "VENDOR_UNCERTAIN", "VENDOR_GSTIN_MISMATCH"]);
 
@@ -39,7 +40,10 @@ export async function draftVendorEmail(ctx: RunContext): Promise<VendorEmail | n
   // A rejected invoice gets one clear message about why it won't be paid — nothing else.
   const blocking = rejects.length ? rejects : ctx.checks.filter((c) => c.outcome === "review");
   if (blocking.some((c) => NEVER_EMAIL.has(c.code))) return null;
-  const issues = blocking.filter((c) => VENDOR_FACING[c.code]);
+  const noReplyDocs = ["credit_note", "debit_note", "receipt", "statement", "purchase_order"];
+  const issues = blocking.filter(
+    (c) => VENDOR_FACING[c.code] && !(c.code === "NOT_AN_INVOICE" && noReplyDocs.includes(String(c.evidence?.documentType))),
+  );
   if (!issues.length) return null;
 
   const purpose = issues.map((c) => VENDOR_FACING[c.code]).join("; and ");

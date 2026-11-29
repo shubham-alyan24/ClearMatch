@@ -1,6 +1,7 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { getRun } from "@/lib/db/repo";
 import { applyReview, rerunWithPo, type ReviewAction } from "@/lib/pipeline/run";
+import { currentWorkspaceId } from "@/lib/server/workspace";
 
 export const maxDuration = 300;
 
@@ -14,6 +15,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
   const run = await getRun(id);
   if (!run) return NextResponse.json({ error: "Run not found" }, { status: 404 });
+  if (run.workspaceId !== (await currentWorkspaceId())) {
+    return NextResponse.json({ error: "This invoice belongs to another workspace — you can view it, but not act on it." }, { status: 403 });
+  }
   const res = await applyReview(run, body.action as ReviewAction, {
     note: body.note?.trim() || null,
     poNumber: body.poNumber,

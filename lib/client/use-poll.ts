@@ -7,7 +7,9 @@ export function usePoll<T>(url: string | null, intervalMs: number, active: (data
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const activeRef = useRef(active);
-  activeRef.current = active;
+  useEffect(() => {
+    activeRef.current = active;
+  });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [tick, setTick] = useState(0);
 

@@ -2,11 +2,9 @@
 
 import { useState } from "react";
 import { Loader2, RotateCcw } from "lucide-react";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { resetMyWorkspace } from "@/components/shell/workspace-chip";
 import { usePoll } from "@/lib/client/use-poll";
 import type { ReferenceData } from "@/lib/domain";
 import { formatDate } from "@/lib/util/dates";
@@ -18,27 +16,8 @@ const th = "px-3 py-2 text-left text-[11px] font-medium text-muted-foreground up
 const td = "px-3 py-2 align-top";
 
 export default function RecordsPage() {
-  const { data, refresh } = usePoll<ReferenceData>("/api/records", 5000);
-  const [resetOpen, setResetOpen] = useState(false);
-  const [passcode, setPasscode] = useState("");
+  const { data } = usePoll<ReferenceData>("/api/records", 5000);
   const [busy, setBusy] = useState(false);
-
-  async function reset() {
-    setBusy(true);
-    try {
-      const res = await fetch("/api/reset", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ passcode }) });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error ?? "Reset failed");
-      toast.success(`Demo reset — ${body.restoredRuns} historical runs restored`);
-      setResetOpen(false);
-      setPasscode("");
-      refresh();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
 
   const billed = (po: string, line: number) =>
     (data?.consumption ?? [])
@@ -57,11 +36,18 @@ export default function RecordsPage() {
         <div>
           <h1 className="text-2xl font-semibold">Records</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            The procurement data ClearMatch checks against (an export from the buyer&apos;s ERP) and the AP ledger it writes to.
+            The procurement data ClearMatch checks against (an export from the buyer&apos;s ERP — shared, read-only) and the AP ledger it writes to (your workspace only).
           </p>
         </div>
-        <Button variant="outline" onClick={() => setResetOpen(true)}>
-          <RotateCcw className="size-4" /> Reset demo
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            if (!(await resetMyWorkspace())) setBusy(false);
+          }}
+        >
+          {busy ? <Loader2 className="size-4 animate-spin" /> : <RotateCcw className="size-4" />} Reset my workspace
         </Button>
       </div>
 
@@ -175,19 +161,6 @@ export default function RecordsPage() {
         </Tabs>
       )}
 
-      <Dialog open={resetOpen} onOpenChange={setResetOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Reset the demo</DialogTitle>
-            <DialogDescription>Restores the vendor master, POs and receipts, and replaces run history with the seed batch. Use before a demo so every scenario starts from the same state.</DialogDescription>
-          </DialogHeader>
-          <Input type="password" placeholder="Admin passcode" value={passcode} onChange={(e) => setPasscode(e.target.value)} onKeyDown={(e) => e.key === "Enter" && reset()} />
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setResetOpen(false)}>Cancel</Button>
-            <Button disabled={busy || !passcode} onClick={reset}>{busy && <Loader2 className="size-4 animate-spin" />} Reset</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
