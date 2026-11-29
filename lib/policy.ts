@@ -2,7 +2,7 @@
 // Thresholds are company policy (configurable); the AI never decides.
 
 export const POLICY = {
-  version: "AP-POLICY-2026.11-v1",
+  version: "AP-POLICY-2026.11-v2",
   /** Arithmetic checks (line maths, totals, tax) tolerate rounding up to this many rupees. */
   amountToleranceInr: 1,
   /** Unit price may exceed the PO price by at most this percentage. */
@@ -21,6 +21,10 @@ export const POLICY = {
   nearDuplicateDays: 7,
   /** Max |round-off| accepted on a GST invoice. */
   maxRoundOffInr: 1,
+  /** A clean invoice at or above this total still needs the finance controller's sign-off. */
+  autoApproveLimitInr: 1_000_000,
+  /** Micro and small (MSME) vendors must be paid within this many days (MSMED Act s.15; Income-tax s.43B(h)). */
+  msmeMaxPaymentDays: 45,
 } as const;
 
 export type RouteKey = "finance_controller" | "ap_reviewer" | "buyer" | "vendor_onboarding" | "request_info";
@@ -44,5 +48,7 @@ export const POLICY_TABLE: { check: string; pass: string; review: string; reject
   { check: "Bank details", pass: "Same as vendor master (or none printed)", review: "Different account → payment hold; verify by phone on file", reject: "—" },
   { check: "Duplicates", pass: "No match in ledger", review: "Same vendor + amount + period, different number", reject: "Same vendor + same normalised invoice number, or same file" },
   { check: "Required fields and dates", pass: "Present and plausible", review: `Missing, future-dated or older than ${POLICY.maxInvoiceAgeDays} days`, reject: "—" },
+  { check: "Approval limit", pass: `Clean invoice below ₹${POLICY.autoApproveLimitInr.toLocaleString("en-IN")} → paid automatically`, review: `₹${POLICY.autoApproveLimitInr.toLocaleString("en-IN")} or more → finance controller signs off`, reject: "—" },
+  { check: "Payment amount and date", pass: `Total − TDS (rate from the vendor master, on the value before GST); due by vendor terms, capped at ${POLICY.msmeMaxPaymentDays} days for micro/small (MSME) vendors`, review: "—", reject: "—" },
   { check: "GST", pass: "Valid GSTIN; CGST+SGST within state, IGST across states; rate = PO rate", review: "Invalid GSTIN, wrong tax type or rate", reject: "—" },
 ];

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, RotateCcw } from "lucide-react";
+import { Download, Loader2, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { resetMyWorkspace } from "@/components/shell/workspace-chip";
@@ -39,6 +39,10 @@ export default function RecordsPage() {
             The procurement data ClearMatch checks against (an export from the buyer&apos;s ERP — shared, read-only) and the AP ledger it writes to (your workspace only).
           </p>
         </div>
+        <div className="flex flex-wrap gap-2">
+        <Button variant="outline" nativeButton={false} render={<a href="/api/export/ledger" download />}>
+          <Download className="size-4" /> Export ledger (Excel)
+        </Button>
         <Button
           variant="outline"
           disabled={busy}
@@ -49,6 +53,7 @@ export default function RecordsPage() {
         >
           {busy ? <Loader2 className="size-4 animate-spin" /> : <RotateCcw className="size-4" />} Reset my workspace
         </Button>
+        </div>
       </div>
 
       {!data ? (

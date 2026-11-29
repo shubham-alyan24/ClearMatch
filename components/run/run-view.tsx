@@ -112,7 +112,7 @@ export function RunViewPage({ id }: { id: string }) {
 
           {reran && (
             <div className="flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-[13px]">
-              <RotateCcw className="size-4 text-primary" /> Stages 4–8 were re-run after a reviewer action (attempt {run.attempt}). The AI reading was reused, not repeated.
+              <RotateCcw className="size-4 text-primary" /> {run.meta?.rerunFrom === "validate" ? "Stages 3–8 were re-run on the reviewer's corrected values" : "Stages 4–8 were re-run after a reviewer action"} (attempt {run.attempt}). The AI reading was reused, not repeated.
             </div>
           )}
 

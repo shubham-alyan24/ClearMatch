@@ -14,13 +14,16 @@ import {
 } from "@/lib/db/repo";
 import type { PoConsumption } from "@/lib/domain";
 import { ExtractedSchema } from "@/lib/extraction/types";
+import { inspectPdf } from "@/lib/pdf";
 import { POLICY, ROUTES } from "@/lib/policy";
 import { addDays, isIsoDate, todayIso } from "@/lib/util/dates";
 import { formatINR } from "@/lib/util/money";
 import { maskAccount } from "@/lib/util/normalize";
+import { applyCorrections, type Correction, type CorrectionInput } from "./corrections";
 import { draftVendorEmail, type VendorEmail } from "./email";
 import { runRead, runReceive } from "./read";
 import { decide } from "./rules/decide";
+import { describePayment, describeTiming, type PaymentPlan } from "./rules/payment";
 import { billedByLine, matchLines } from "./rules/po";
 import { duplicateChecks } from "./rules/risk";
 import { vendorKey } from "./rules/vendor";
@@ -36,9 +39,14 @@ interface RunMeta {
   poSource?: string | null;
   planIfApproved?: PoConsumption[];
   paymentDueIfApproved?: string | null;
+  paymentIfApproved?: PaymentPlan;
   policyVersion: string;
   stagesMs?: Record<string, number>;
   routeOwner?: string | null;
+  /** Every value a reviewer corrected, across all corrections on this run. */
+  corrections?: Correction[];
+  /** Which stage the latest reviewer-triggered re-run started from. */
+  rerunFrom?: "validate" | "vendor";
 }
 
 /** Re-run the balance and duplicate rules against the ledger as it is right now. */
@@ -89,7 +97,9 @@ async function act(ctx: RunContext): Promise<{ out: StageOutput; email: VendorEm
       const used = plan.consumption.map((c) => `line ${c.lineNo}: ${c.qty}`).join(", ");
       actions.push(`${ctx.po.poNumber} balance reduced (${used || "header-level"}).`);
     }
-    actions.push(`Payment of ${formatINR(plan.invoice.total)} scheduled for ${plan.invoice.paymentDueOn ?? "—"} to the account on file (${ctx.vendor?.bankName} ${maskAccount(ctx.vendor?.bankAccount)}).`);
+    const p = plan.payment;
+    actions.push(`Payment scheduled for ${plan.invoice.paymentDueOn ?? "—"} (${describeTiming(p)}): ${describePayment(p)}, to the account on file (${ctx.vendor?.bankName} ${maskAccount(ctx.vendor?.bankAccount)}).`);
+    if (p.tds) actions.push(`TDS of ${formatINR(p.tds)} recorded as payable to the government (deposit and Form 16A to the vendor follow the monthly TDS cycle).`);
   } else if (d.decision === "NEEDS_REVIEW") {
     const route = ROUTES[d.route ?? "ap_reviewer"];
     actions.push("Payment on hold — nothing is paid until a person decides.");
@@ -115,7 +125,7 @@ async function act(ctx: RunContext): Promise<{ out: StageOutput; email: VendorEm
         : d.decision === "REJECTED"
           ? `Rejected · ${email ? "reply to vendor drafted" : "no payment"}`
           : `On hold → ${ROUTES[d.route ?? "ap_reviewer"].label} (${ROUTES[d.route ?? "ap_reviewer"].owner})`,
-      detail: { actions, summary, email, ledgerId: plan.invoice.id, paymentDueOn: plan.invoice.paymentDueOn },
+      detail: { actions, summary, email, ledgerId: plan.invoice.id, paymentDueOn: plan.invoice.paymentDueOn, payment: approved ? plan.payment : null, paymentIfApproved: ifApproved.payment },
       checks: recheck,
     },
     email,
@@ -123,6 +133,7 @@ async function act(ctx: RunContext): Promise<{ out: StageOutput; email: VendorEm
     meta: {
       planIfApproved: ifApproved.consumption,
       paymentDueIfApproved: ifApproved.invoice.paymentDueOn,
+      paymentIfApproved: ifApproved.payment,
     },
   };
 }
@@ -244,29 +255,50 @@ export async function executeRun(runId: string): Promise<void> {
 
 /** Reviewer confirmed the suggested PO: re-run from the vendor stage with that PO (no new AI reading). */
 export async function rerunWithPo(runId: string, poNumber: string): Promise<void> {
+  return rerunFrom(runId, "vendor", { poNumber });
+}
+
+/** Reviewer corrected the reading (already saved on the run): re-run every check from Validate. No new AI reading. */
+export async function rerunAfterCorrection(runId: string): Promise<void> {
+  return rerunFrom(runId, "validate", {});
+}
+
+async function rerunFrom(runId: string, from: "validate" | "vendor", opts: { poNumber?: string }): Promise<void> {
   const run = await getRun(runId);
   if (!run || !run.extracted) return;
   try {
     const data = await getRunFile(runId);
     const ref = await loadReference(run.workspaceId);
     const prevMeta = (run.meta ?? { policyVersion: POLICY.version }) as RunMeta;
-    const priorChecks = ((run.checks ?? []) as RunContext["checks"]).filter((c) => ["receive", "read", "validate"].includes(c.stage));
+    const keep = from === "validate" ? ["receive", "read"] : ["receive", "read", "validate"];
+    const priorChecks = ((run.checks ?? []) as RunContext["checks"]).filter((c) => keep.includes(c.stage));
+    const bytes = data ? new Uint8Array(Buffer.from(data, "base64")) : new Uint8Array();
+    // A PO the reviewer already confirmed stays confirmed when the reading is corrected later.
+    const poNumber = opts.poNumber ?? (prevMeta.poSource === "confirmed" && run.poNumber ? run.poNumber : undefined);
+    let inspection = prevMeta.inspection;
+    if (from === "validate" && inspection?.kind === "digital" && bytes.length) {
+      // The stored inspection text is truncated; the grounding check needs the full text layer.
+      const insp = await inspectPdf(bytes).catch(() => null);
+      if (insp) inspection = { ...inspection, text: insp.text, hiddenText: insp.hiddenText };
+    }
     const ctx: RunContext = {
       runId,
       workspaceId: run.workspaceId,
       attempt: run.attempt + 1,
       today: todayIso(),
-      file: { name: run.fileName, mime: run.mimeType, size: run.fileSize, hash: run.fileHash, bytes: data ? new Uint8Array(Buffer.from(data, "base64")) : new Uint8Array() },
+      file: { name: run.fileName, mime: run.mimeType, size: run.fileSize, hash: run.fileHash, bytes },
       ref,
-      inspection: prevMeta.inspection,
+      inspection,
       readMeta: prevMeta.readMeta,
       extracted: ExtractedSchema.parse(run.extracted),
       checks: priorChecks,
-      overrides: { poNumber },
+      overrides: poNumber ? { poNumber } : undefined,
+      corrections: prevMeta.corrections,
     };
     await updateRun(runId, { status: "running", attempt: ctx.attempt });
-    const res = await runStages(ctx, ["vendor", "po_match", "risk", "decide", "act"], 100);
-    await finalize(ctx, res, prevMeta);
+    const stages: StageKey[] = from === "validate" ? ["validate", "vendor", "po_match", "risk", "decide", "act"] : ["vendor", "po_match", "risk", "decide", "act"];
+    const res = await runStages(ctx, stages, 100);
+    await finalize(ctx, { ...res, meta: { ...res.meta, rerunFrom: from } }, prevMeta);
   } catch (err) {
     await failRun(runId, err);
   }
@@ -288,7 +320,7 @@ async function failRun(runId: string, err: unknown) {
 }
 
 // ── reviewer actions ──
-export type ReviewAction = "approve" | "reject" | "request_info" | "confirm_po";
+export type ReviewAction = "approve" | "reject" | "request_info" | "confirm_po" | "correct";
 
 /** Which PO lines an approval would push past what's left (other approved + pending invoices excluded from "left"). */
 async function overageIfApproved(run: RunRow, plan: PoConsumption[]): Promise<string[]> {
@@ -310,8 +342,8 @@ async function overageIfApproved(run: RunRow, plan: PoConsumption[]): Promise<st
 export async function applyReview(
   run: RunRow,
   action: ReviewAction,
-  opts: { note: string | null; poNumber?: string; actor: string; force?: boolean },
-): Promise<{ ok: boolean; error?: string; code?: string; rerun?: boolean }> {
+  opts: { note: string | null; poNumber?: string; actor: string; force?: boolean; corrections?: CorrectionInput[] },
+): Promise<{ ok: boolean; error?: string; code?: string; rerun?: "po" | "correction" }> {
   if (run.status === "running" || run.status === "queued") return { ok: false, error: "Run is still in progress" };
   if (run.decision !== "NEEDS_REVIEW" || run.reviewState === "resolved") return { ok: false, error: "This run is not waiting for review" };
   if (run.status === "failed" && (action === "approve" || action === "confirm_po")) {
@@ -322,7 +354,22 @@ export async function applyReview(
   if (action === "confirm_po") {
     if (!opts.poNumber) return { ok: false, error: "poNumber required" };
     await addReviewAction({ runId: run.id, action, note: opts.note, payload: { poNumber: opts.poNumber }, actor: opts.actor });
-    return { ok: true, rerun: true };
+    return { ok: true, rerun: "po" };
+  }
+  if (action === "correct") {
+    if (run.status !== "completed" || !run.extracted) return { ok: false, error: "There is no completed reading to correct. Use Retry first." };
+    const res = applyCorrections(ExtractedSchema.parse(run.extracted), opts.corrections ?? []);
+    if (!res.ok) return { ok: false, error: res.error };
+    await addReviewAction({ runId: run.id, action, note: opts.note, payload: { corrections: res.changes }, actor: opts.actor });
+    // Save the corrected reading first; the re-run picks it up (and keeps every earlier correction).
+    await updateRun(run.id, {
+      extracted: res.extracted,
+      invoiceNumber: res.extracted.invoice_number,
+      invoiceDate: res.extracted.invoice_date,
+      total: res.extracted.total,
+      meta: { ...meta, corrections: [...(meta.corrections ?? []).filter((c) => !res.changes.some((n) => n.path === c.path)), ...res.changes] },
+    });
+    return { ok: true, rerun: "correction" };
   }
   if ((action === "approve" || action === "reject") && !opts.note?.trim()) {
     return { ok: false, error: "A note is required when a person overrides or decides" };
@@ -337,7 +384,7 @@ export async function applyReview(
   if (action === "approve") {
     const due = meta.paymentDueIfApproved ?? (run.invoiceDate && isIsoDate(run.invoiceDate) ? addDays(run.invoiceDate, 30) : null);
     await setLedgerStatus(run.id, "approved", due, meta.planIfApproved ?? []);
-    await updateRun(run.id, { decision: "APPROVED", decidedBy: "reviewer", reviewState: "resolved", headline: `Approved by reviewer: ${opts.note}`, summary: `${run.summary ?? ""}\n\nReviewer approved: "${opts.note}". Payment scheduled for ${due ?? "—"}.` });
+    await updateRun(run.id, { decision: "APPROVED", decidedBy: "reviewer", reviewState: "resolved", headline: `Approved by reviewer: ${opts.note}`, summary: `${run.summary ?? ""}\n\nReviewer approved: "${opts.note}". Payment scheduled for ${due ?? "—"}${meta.paymentIfApproved ? `: ${describePayment(meta.paymentIfApproved)}` : ""}.` });
   } else if (action === "reject") {
     await setLedgerStatus(run.id, "rejected", null, []);
     await updateRun(run.id, { decision: "REJECTED", decidedBy: "reviewer", reviewState: "resolved", headline: `Rejected by reviewer: ${opts.note}` });

@@ -1,14 +1,19 @@
 "use client";
 
 import { useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Download, FileUp, Loader2, Play, ScanLine } from "lucide-react";
+import { Download, FileUp, Layers, Loader2, Play, ScanLine } from "lucide-react";
 import { toast } from "sonner";
+import { DecisionBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { DEMO_SAMPLES, SEED_SAMPLES, samplePdfPath, type SampleInvoice } from "@/lib/samples";
 import { formatINR } from "@/lib/util/money";
 import { computeInvoiceTotals } from "@/lib/invoice-math";
 import { cn } from "@/lib/utils";
+
+/** The sandbox usage limit was reached (HTTP 429): later files in a batch would be refused too. */
+class LimitError extends Error {}
 
 async function submit(file: File, source: "upload" | "demo", sampleId?: string): Promise<string> {
   const form = new FormData();
@@ -17,8 +22,36 @@ async function submit(file: File, source: "upload" | "demo", sampleId?: string):
   if (sampleId) form.append("sampleId", sampleId);
   const res = await fetch("/api/runs", { method: "POST", body: form });
   const body = await res.json();
+  if (res.status === 429) throw new LimitError(body.error ?? "Usage limit reached");
   if (!res.ok) throw new Error(body.error ?? "Upload failed");
   return body.id as string;
+}
+
+const MAX_BATCH = 10;
+
+interface BatchItem {
+  name: string;
+  state: "waiting" | "processing" | "done" | "error";
+  runId?: string;
+  decision?: "APPROVED" | "NEEDS_REVIEW" | "REJECTED" | null;
+  decidedBy?: string | null;
+  headline?: string | null;
+  error?: string;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Wait for a run to finish (the pipeline runs on the server; we only watch it). */
+async function waitForRun(id: string): Promise<{ decision: BatchItem["decision"]; decidedBy: string | null; headline: string | null; failed: boolean }> {
+  const started = Date.now();
+  while (Date.now() - started < 4 * 60_000) {
+    await sleep(1500);
+    const res = await fetch(`/api/runs/${id}`, { cache: "no-store" }).catch(() => null);
+    if (!res?.ok) continue;
+    const { run } = await res.json();
+    if (run.status === "completed" || run.status === "failed") return { decision: run.decision, decidedBy: run.decidedBy, headline: run.headline, failed: run.status === "failed" };
+  }
+  return { decision: null, decidedBy: null, headline: "Still processing. Open the run to watch it.", failed: false };
 }
 
 const TAG_STYLE: Record<string, string> = {
@@ -44,6 +77,7 @@ export default function ProcessPage() {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [drag, setDrag] = useState(false);
+  const [batch, setBatch] = useState<BatchItem[] | null>(null);
 
   async function handleFile(file: File) {
     setBusy("upload");
@@ -54,6 +88,40 @@ export default function ProcessPage() {
       toast.error(e instanceof Error ? e.message : String(e));
       setBusy(null);
     }
+  }
+
+  /** Several invoices at once: submitted one after another (each waits for the previous) to respect AI rate limits. */
+  async function handleFiles(list: FileList | File[]) {
+    const files = Array.from(list);
+    if (!files.length) return;
+    if (files.length === 1) return handleFile(files[0]);
+    if (files.length > MAX_BATCH) toast.message(`Processing the first ${MAX_BATCH} of ${files.length} files.`);
+    const picked = files.slice(0, MAX_BATCH);
+    const items: BatchItem[] = picked.map((f) => ({ name: f.name, state: "waiting" }));
+    const update = (i: number, patch: Partial<BatchItem>) => {
+      items[i] = { ...items[i], ...patch };
+      setBatch([...items]);
+    };
+    setBatch([...items]);
+    setBusy("batch");
+    for (let i = 0; i < picked.length; i++) {
+      update(i, { state: "processing" });
+      try {
+        const id = await submit(picked[i], "upload");
+        update(i, { runId: id });
+        const res = await waitForRun(id);
+        update(i, { state: res.failed ? "error" : "done", decision: res.decision, decidedBy: res.decidedBy, headline: res.headline, error: res.failed ? "Processing failed. Open the run to retry." : undefined });
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        update(i, { state: "error", error: msg });
+        if (e instanceof LimitError) {
+          // Usage limit reached: the rest would be refused too.
+          for (let j = i + 1; j < picked.length; j++) update(j, { state: "error", error: "Not sent: usage limit reached" });
+          break;
+        }
+      }
+    }
+    setBusy(null);
   }
 
   async function runSample(s: SampleInvoice) {
@@ -84,34 +152,36 @@ export default function ProcessPage() {
         onDrop={(e) => {
           e.preventDefault();
           setDrag(false);
-          const f = e.dataTransfer.files?.[0];
-          if (f) handleFile(f);
+          if (e.dataTransfer.files?.length) handleFiles(e.dataTransfer.files);
         }}
         className={cn(
           "mt-5 flex flex-col items-center justify-center rounded-xl border-2 border-dashed bg-card px-6 py-10 text-center transition-colors",
           drag ? "border-primary bg-primary/5" : "border-border",
         )}
       >
-        {busy === "upload" ? <Loader2 className="size-8 animate-spin text-primary" /> : <FileUp className="size-8 text-muted-foreground" />}
-        <div className="mt-3 font-medium">Drag an invoice here</div>
-        <div className="text-xs text-muted-foreground">PDF, JPG or PNG · up to 5 MB · one invoice per file</div>
+        {busy === "upload" || busy === "batch" ? <Loader2 className="size-8 animate-spin text-primary" /> : <FileUp className="size-8 text-muted-foreground" />}
+        <div className="mt-3 font-medium">Drag invoices here</div>
+        <div className="text-xs text-muted-foreground">PDF, JPG or PNG · up to 5 MB · one invoice per file · up to {MAX_BATCH} files at once</div>
         <div className="mt-1 max-w-md text-[11.5px] text-muted-foreground">
           Uploads stay in your private workspace and are deleted after 7 days without a visit. This is a public demo — please don&apos;t upload confidential invoices.
         </div>
         <Button className="mt-4" disabled={!!busy} onClick={() => input.current?.click()}>
-          Choose file
+          Choose files
         </Button>
         <input
           ref={input}
           type="file"
+          multiple
           accept="application/pdf,image/jpeg,image/png,image/webp"
           className="hidden"
           onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) handleFile(f);
+            if (e.target.files?.length) handleFiles(e.target.files);
+            e.target.value = "";
           }}
         />
       </div>
+
+      {batch && <BatchPanel items={batch} running={busy === "batch"} onClose={() => setBatch(null)} />}
 
       {SECTIONS.map((section) => (
         <section key={section.title}>
@@ -167,5 +237,46 @@ export default function ProcessPage() {
         </ul>
       </details>
     </div>
+  );
+}
+
+function BatchPanel({ items, running, onClose }: { items: BatchItem[]; running: boolean; onClose: () => void }) {
+  const done = items.filter((i) => i.state === "done" || i.state === "error").length;
+  const count = (d: string) => items.filter((i) => i.decision === d).length;
+  return (
+    <section className="mt-5 rounded-xl border bg-card p-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <Layers className="size-4 text-primary" />
+        <h2 className="font-semibold">Batch · {done}/{items.length} processed</h2>
+        <span className="text-[12.5px] text-muted-foreground">
+          {count("APPROVED")} approved · {count("NEEDS_REVIEW")} need review · {count("REJECTED")} rejected
+        </span>
+        <div className="ml-auto flex gap-2">
+          {!running && (
+            <>
+              <Link href="/review" className="inline-flex h-7 items-center rounded-md border px-2.5 text-[0.8rem] hover:bg-muted">Open review queue</Link>
+              <Button size="sm" variant="ghost" onClick={onClose}>Close</Button>
+            </>
+          )}
+        </div>
+      </div>
+      {running && <p className="mt-1 text-[12px] text-muted-foreground">Invoices go through one after another so the free AI tier isn&apos;t overloaded. Keep this page open until all are sent.</p>}
+      <ul className="mt-3 divide-y text-[13px]">
+        {items.map((it, i) => (
+          <li key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+            <span className="w-6 text-muted-foreground tabular">{i + 1}.</span>
+            <span className="min-w-0 flex-1 truncate font-medium" title={it.name}>{it.name}</span>
+            {it.state === "waiting" && <span className="text-[12px] text-muted-foreground">Waiting</span>}
+            {it.state === "processing" && <DecisionBadge decision={null} status="running" />}
+            {it.state === "done" && <DecisionBadge decision={it.decision ?? null} status={it.decision ? "completed" : "running"} decidedBy={it.decidedBy} />}
+            {it.state === "error" && <span className="text-[12px] text-bad-text">{it.error}</span>}
+            {it.runId && (
+              <Link href={`/runs/${it.runId}`} className="text-[12.5px] text-primary hover:underline">Open run</Link>
+            )}
+            {it.headline && it.state === "done" && <p className="basis-full pl-9 text-[12px] text-muted-foreground">{it.headline}</p>}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

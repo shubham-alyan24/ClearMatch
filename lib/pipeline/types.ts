@@ -2,6 +2,7 @@ import type { Decision, PurchaseOrder, ReferenceData, Vendor } from "@/lib/domai
 import type { Extracted } from "@/lib/extraction/types";
 import type { LlmAttempt } from "@/lib/llm/groq";
 import type { RouteKey } from "@/lib/policy";
+import type { Correction } from "./corrections";
 
 export type StageKey = "receive" | "read" | "validate" | "vendor" | "po_match" | "risk" | "decide" | "act";
 
@@ -116,6 +117,8 @@ export interface RunContext {
   checks: Check[];
   decision?: DecisionResult;
   overrides?: { poNumber?: string; actor?: string };
+  /** Values a reviewer corrected (the reading was edited, not re-done by the AI). */
+  corrections?: Correction[];
 }
 
 export function stageStatusFromChecks(checks: Check[]): StageStatus {

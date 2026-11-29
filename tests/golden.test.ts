@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { BUYER, GOODS_RECEIPTS, PO_LINES, PURCHASE_ORDERS, VENDORS } from "@/data/reference";
+import { BUYER, GOODS_RECEIPTS, PO_LINES, PURCHASE_ORDERS, VENDORS, withTaxProfile } from "@/data/reference";
 import type { ReferenceData } from "@/lib/domain";
 import type { Extracted } from "@/lib/extraction/types";
 import { DEMO_SAMPLES, SEED_SAMPLES, type SampleInvoice } from "@/lib/samples";
@@ -15,7 +15,7 @@ const truth = (id: string): Extracted => JSON.parse(readFileSync(path.join(proce
 function freshRef(): ReferenceData {
   return {
     buyer: BUYER,
-    vendors: VENDORS,
+    vendors: VENDORS.map(withTaxProfile),
     purchaseOrders: PURCHASE_ORDERS,
     poLines: PO_LINES,
     receipts: GOODS_RECEIPTS,

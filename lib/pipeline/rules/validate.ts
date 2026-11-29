@@ -32,6 +32,8 @@ export interface ValidateInput {
   kind: "digital" | "scanned" | "image";
   text: string;
   hiddenText: string[];
+  /** Fields a person corrected and confirmed — not flagged by the grounding check. */
+  confirmed?: string[];
 }
 
 function check(c: Omit<Check, "stage">): Check {
@@ -206,11 +208,12 @@ export function validateExtraction(ex: Extracted, input: ValidateInput): { check
   if (input.kind === "digital" && input.text) {
     const haystack = compactForSearch(input.text);
     const notFound: string[] = [];
-    if (ex.invoice_number && !haystack.includes(compactForSearch(ex.invoice_number))) notFound.push(`invoice number "${ex.invoice_number}"`);
-    if (ex.total !== null && !moneyVariants(ex.total).some((v) => haystack.includes(v))) notFound.push(`total ${ex.total}`);
-    if (ex.vendor_gstin && !haystack.includes(compactForSearch(ex.vendor_gstin))) notFound.push(`GSTIN ${ex.vendor_gstin}`);
+    const confirmed = new Set(input.confirmed ?? []);
+    if (ex.invoice_number && !confirmed.has("invoice_number") && !haystack.includes(compactForSearch(ex.invoice_number))) notFound.push(`invoice number "${ex.invoice_number}"`);
+    if (ex.total !== null && !confirmed.has("total") && !moneyVariants(ex.total).some((v) => haystack.includes(v))) notFound.push(`total ${ex.total}`);
+    if (ex.vendor_gstin && !confirmed.has("vendor_gstin") && !haystack.includes(compactForSearch(ex.vendor_gstin))) notFound.push(`GSTIN ${ex.vendor_gstin}`);
     const acct = digitsOnly(ex.bank_account_number);
-    if (acct && !haystack.includes(acct)) notFound.push(`bank account ${acct}`);
+    if (acct && !confirmed.has("bank_account_number") && !haystack.includes(acct)) notFound.push(`bank account ${acct}`);
     checks.push(
       notFound.length
         ? check({ code: "NOT_IN_DOCUMENT", outcome: "review", route: "ap_reviewer", label: "Grounding", message: `The AI returned values that do not appear in the document text: ${notFound.join(", ")}. Treated as unverified.`, evidence: { notFound } })

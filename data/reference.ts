@@ -121,6 +121,24 @@ export const VENDORS: Vendor[] = [
   }),
 ];
 
+/**
+ * Payment-side tax profile, maintained by the tax team in the vendor master. TDS is withheld on the
+ * value before GST (rates under the Income-tax Act 2025, s.393 — unchanged from the 1961 Act: contractor
+ * firm 2%, fees for technical services 2%, rent of plant/equipment 2%). Annual thresholds are assumed crossed.
+ */
+export const VENDOR_TAX_PROFILES: Record<string, Pick<Vendor, "tds" | "msme">> = {
+  "V-APEX": { tds: null, msme: null },
+  "V-BLUE": { tds: null, msme: { size: "small", udyam: "UDYAM-MH-26-0103377" } },
+  "V-KAVR": { tds: { category: "Contractor (housekeeping services, firm)", ratePct: 2 }, msme: { size: "micro", udyam: "UDYAM-KR-03-0048211" } },
+  "V-EVGR": { tds: { category: "Rent of equipment (laptops)", ratePct: 2 }, msme: null },
+  "V-DECN": { tds: { category: "Fees for technical services", ratePct: 2 }, msme: null },
+  "V-SWFT": { tds: { category: "Contractor (courier services, firm)", ratePct: 2 }, msme: null },
+};
+
+export function withTaxProfile(v: Vendor): Vendor {
+  return { ...v, tds: null, msme: null, ...VENDOR_TAX_PROFILES[v.id] };
+}
+
 export const PURCHASE_ORDERS: PurchaseOrder[] = [
   { poNumber: "PO-2026-0109", vendorId: "V-SWFT", poDate: "2026-07-15", status: "open", kind: "services", title: "Courier services (Jul–Dec 2026)", requester: "Meera Das (Admin)" },
   { poNumber: "PO-2026-0122", vendorId: "V-EVGR", poDate: "2026-09-25", status: "open", kind: "services", title: "Laptop rental, 40 units (Oct–Dec 2026)", requester: "Rahul Iyer (IT)" },

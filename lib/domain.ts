@@ -27,6 +27,10 @@ export interface Vendor {
   statusReason: string | null;
   phone: string;
   email: string;
+  /** TDS the buyer withholds when paying this vendor (set by the tax team). Null = no TDS. */
+  tds?: { category: string; ratePct: number } | null;
+  /** Registered under MSME (Udyam). Micro and small vendors must be paid within 45 days. */
+  msme?: { size: "micro" | "small" | "medium"; udyam: string } | null;
 }
 
 export interface PurchaseOrder {

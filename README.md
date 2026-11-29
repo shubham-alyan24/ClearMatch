@@ -10,11 +10,11 @@ Built for the Zamp AI Solutions Analyst case study (PS-1, invoice processing).
 
 | Page | What it shows |
 |---|---|
-| **Process invoice** | Upload any invoice, or run one of the five demo-inbox scenarios |
+| **Process invoice** | Upload one invoice or a batch of up to 10, or run one of the demo-inbox scenarios |
 | **Run view** (`/runs/:id`) | Live 8-stage tracker with evidence per stage, the decision with reasons, a "basic automation would have…" comparison, reviewer actions and the drafted vendor email |
-| **Dashboard** | KPIs, decision mix, every run, and the review queue |
+| **Dashboard** | KPIs, decision mix, every run, and the review queue · export runs to Excel |
 | **Review queue** | Exceptions grouped by owner (finance controller, AP reviewer, buyer, onboarding) |
-| **Records** | Vendor master, POs (billed vs ordered), goods receipts, AP ledger · *Reset demo* |
+| **Records** | Vendor master, POs (billed vs ordered), goods receipts, AP ledger · export ledger to Excel · *Reset my workspace* |
 | **How it works** | Process map, the policy table ("operating procedure"), assumptions |
 
 ## Scenarios
@@ -34,6 +34,14 @@ Built for the Zamp AI Solutions Analyst case study (PS-1, invoice processing).
 Scenarios 2–5 are the four designed edge cases; 6–8 demonstrate cases the brief names explicitly.
 
 All companies, GSTINs and bank accounts are fictional.
+
+## For the AP team
+
+- **Correct the reading.** If the AI misread a value (quantity, total, a missing invoice number the vendor sent by email), the reviewer edits it and every check runs again on the corrected values. No new AI call; each change is recorded (old → new) in the audit trail.
+- **Payment the way Indian AP pays.** TDS is withheld at the vendor's rate (from the vendor master) on the value before GST, and the vendor is paid the net amount. Registered micro and small (MSME) vendors are always paid within 45 days, whatever their terms.
+- **Approval limit.** A clean invoice of ₹10 lakh or more still goes to the finance controller for sign-off.
+- **Batch upload.** Drop up to 10 invoices at once; they are processed one after another, with a live list of decisions.
+- **Excel export.** The AP ledger (taxable value, GST, TDS, net payable, due date) and the run history download as CSV for Excel, Tally or an ERP import.
 
 ## Public sandbox
 

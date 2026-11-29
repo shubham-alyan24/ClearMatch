@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Search, ShieldAlert } from "lucide-react";
+import { ArrowRight, Download, Search, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DecisionBadge, RouteChip } from "@/components/status";
@@ -106,9 +106,14 @@ export default function Dashboard() {
           <h1 className="text-2xl font-semibold">Dashboard</h1>
           <p className="mt-1 text-sm text-muted-foreground">Every invoice ClearMatch has processed, what it decided, and why.</p>
         </div>
-        <Button nativeButton={false} render={<Link href="/process" />}>
-          Process an invoice <ArrowRight className="size-4" />
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" nativeButton={false} render={<a href="/api/export/runs" download />}>
+            <Download className="size-4" /> Export runs (Excel)
+          </Button>
+          <Button nativeButton={false} render={<Link href="/process" />}>
+            Process invoices <ArrowRight className="size-4" />
+          </Button>
+        </div>
       </div>
 
       <WelcomeBanner />

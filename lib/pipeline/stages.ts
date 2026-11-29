@@ -1,10 +1,11 @@
 // Pure stage logic (no I/O): the orchestrator wraps these with persistence, the golden tests call them directly.
 import type { LedgerInvoice, PoConsumption } from "@/lib/domain";
-import { ROUTES } from "@/lib/policy";
-import { addDays, isIsoDate } from "@/lib/util/dates";
+import { POLICY, ROUTES } from "@/lib/policy";
 import { formatINR, round2 } from "@/lib/util/money";
 import { normalizeDocNumber } from "@/lib/util/normalize";
+import { describeCorrection } from "./corrections";
 import { decide, naiveVerdict } from "./rules/decide";
+import { describePayment, describeTiming, planPayment, type PaymentPlan } from "./rules/payment";
 import { matchLines, remainingValue, resolvePo } from "./rules/po";
 import { bankChecks, duplicateChecks } from "./rules/risk";
 import { recoverUnlabelledTax } from "./rules/repair";
@@ -30,7 +31,18 @@ export function runValidate(ctx: RunContext): StageOutput {
     kind: ctx.inspection?.kind ?? "digital",
     text: ctx.inspection?.text ?? "",
     hiddenText: ctx.inspection?.hiddenText ?? [],
+    confirmed: ctx.corrections?.map((c) => c.path),
   });
+  if (ctx.corrections?.length) {
+    ruleChecks.unshift({
+      code: "CORRECTED_BY_REVIEWER",
+      stage: "validate",
+      outcome: "info",
+      label: "Corrected by a reviewer",
+      message: `A reviewer corrected the reading: ${ctx.corrections.map(describeCorrection).join("; ")}. Every check below ran again on the corrected values.`,
+      evidence: { corrections: ctx.corrections },
+    });
+  }
   if (repaired.recovered) {
     ruleChecks.unshift({
       code: "TAX_FROM_TEXT",
@@ -138,15 +150,36 @@ export function runRisk(ctx: RunContext): StageOutput {
   };
 }
 
+/** Sign-off limit: a clean invoice this large still goes to the finance controller (only checked when everything else passed). */
+function approvalLimitCheck(ctx: RunContext, wouldApprove: boolean): Check | null {
+  const total = ctx.extracted?.total;
+  if (!wouldApprove || total == null) return null;
+  const limit = POLICY.autoApproveLimitInr;
+  return total >= limit
+    ? {
+        code: "APPROVAL_LIMIT",
+        stage: "decide",
+        outcome: "review",
+        route: "finance_controller",
+        label: "Approval limit",
+        message: `Every check passed, but ${formatINR(total)} is at or above the ${formatINR(limit, { whole: true })} auto-approval limit — the finance controller signs off invoices this large.`,
+        evidence: { total, limit },
+      }
+    : { code: "WITHIN_APPROVAL_LIMIT", stage: "decide", outcome: "pass", label: "Approval limit", message: `${formatINR(total)} is within the ${formatINR(limit, { whole: true })} auto-approval limit.`, evidence: { total, limit } };
+}
+
 export function runDecide(ctx: RunContext): StageOutput {
-  const result = decide(ctx.checks);
+  const base = decide(ctx.checks);
+  const limitCheck = approvalLimitCheck(ctx, base.decision === "APPROVED");
+  const all = limitCheck ? [...ctx.checks, limitCheck] : ctx.checks;
+  const result = limitCheck ? decide(all) : base;
   ctx.decision = result;
   const naive = ctx.extracted ? naiveVerdict(ctx.extracted, ctx.ref, ctx.runId) : null;
   const counts = {
-    pass: ctx.checks.filter((c) => c.outcome === "pass").length,
-    info: ctx.checks.filter((c) => c.outcome === "info").length,
-    review: ctx.checks.filter((c) => c.outcome === "review").length,
-    reject: ctx.checks.filter((c) => c.outcome === "reject").length,
+    pass: all.filter((c) => c.outcome === "pass").length,
+    info: all.filter((c) => c.outcome === "info").length,
+    review: all.filter((c) => c.outcome === "review").length,
+    reject: all.filter((c) => c.outcome === "reject").length,
   };
   return {
     status: result.decision === "APPROVED" ? "pass" : result.decision === "REJECTED" ? "fail" : "warn",
@@ -156,14 +189,16 @@ export function runDecide(ctx: RunContext): StageOutput {
         : result.decision === "REJECTED"
           ? `REJECTED · ${counts.reject} blocking issue(s)`
           : `NEEDS REVIEW → ${ROUTES[result.route ?? "ap_reviewer"].label} · ${counts.review} issue(s)`,
-    detail: { ...result, counts, naive, rule: "any reject → REJECTED · any review → NEEDS REVIEW (highest-priority owner) · else APPROVED" },
-    checks: [],
+    detail: { ...result, counts, naive, rule: "any reject → REJECTED · any review → NEEDS REVIEW (highest-priority owner) · else APPROVED (below the sign-off limit)" },
+    checks: limitCheck ? [limitCheck] : [],
   };
 }
 
 export interface LedgerPlan {
   invoice: LedgerInvoice;
   consumption: PoConsumption[];
+  /** What would be paid and when (TDS, MSME limit) — computed for every decision. */
+  payment: PaymentPlan;
 }
 
 /**
@@ -196,8 +231,10 @@ export function planLedger(ctx: RunContext, approved: boolean, nowIso: string): 
       }
     }
   }
-  const terms = ctx.vendor?.paymentTermsDays ?? 30;
+  const subtotal = ex.subtotal ?? round2(ex.line_items.reduce((s, l) => s + (l.amount ?? 0), 0));
+  const payment = planPayment(ctx.vendor, { total: ex.total ?? 0, subtotal, invoiceDate: ex.invoice_date });
   return {
+    payment,
     invoice: {
       id,
       runId: ctx.runId,
@@ -207,12 +244,12 @@ export function planLedger(ctx: RunContext, approved: boolean, nowIso: string): 
       invoiceDate: ex.invoice_date,
       servicePeriod: ex.service_period,
       poNumber: ctx.po?.poNumber ?? null,
-      subtotal: ex.subtotal ?? round2(ex.line_items.reduce((s, l) => s + (l.amount ?? 0), 0)),
+      subtotal,
       tax,
       total: ex.total ?? 0,
       status: approved ? "approved" : decision.decision === "REJECTED" ? "rejected" : "in_review",
       fileHash: ctx.file.hash,
-      paymentDueOn: approved && ex.invoice_date && isIsoDate(ex.invoice_date) ? addDays(ex.invoice_date, terms) : null,
+      paymentDueOn: approved ? payment.dueOn : null,
       createdAt: nowIso,
     },
     consumption,
@@ -225,7 +262,8 @@ export function explainDecision(ctx: RunContext, plan: LedgerPlan): string {
   const ex = ctx.extracted!;
   const passes = ctx.checks.filter((c) => c.outcome === "pass").map((c) => c.label.toLowerCase());
   if (d.decision === "APPROVED") {
-    return `Approved for payment. ${ex.invoice_number} from ${ctx.vendor?.legalName ?? ex.vendor_name} for ${formatINR(ex.total)} passed every check (${[...new Set(passes)].slice(0, 6).join(", ")}). ${plan.invoice.paymentDueOn ? `Payment scheduled for ${plan.invoice.paymentDueOn} (${ctx.vendor?.paymentTermsDays}-day terms) to the bank account on file.` : ""}`.trim();
+    const p = plan.payment;
+    return `Approved for payment. ${ex.invoice_number} from ${ctx.vendor?.legalName ?? ex.vendor_name} for ${formatINR(ex.total)} passed every check (${[...new Set(passes)].slice(0, 6).join(", ")}). ${plan.invoice.paymentDueOn ? `Payment: ${describePayment(p)}, scheduled for ${plan.invoice.paymentDueOn} (${describeTiming(p)}) to the bank account on file.` : ""}`.trim();
   }
   // The headline (most important reason) is shown separately; the summary adds what else was found.
   const issuesFound = ctx.checks.filter((c) => (c.outcome === "review" || c.outcome === "reject") && c.message !== d.headline);

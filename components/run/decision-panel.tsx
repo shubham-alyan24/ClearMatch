@@ -2,13 +2,16 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Ban, CheckCircle2, Copy, Mail, RotateCcw, ShieldAlert, UserCheck } from "lucide-react";
+import { AlertTriangle, Ban, CheckCircle2, Copy, Loader2, Mail, PencilLine, RotateCcw, ShieldAlert, UserCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { RouteChip } from "@/components/status";
+import { Input } from "@/components/ui/input";
 import type { ActionView, CheckView, RunView } from "@/lib/client/types";
-import { ROUTES, type RouteKey } from "@/lib/policy";
+import { describeCorrection, HEADER_FIELDS, LINE_FIELDS, type Correction, type CorrectionInput } from "@/lib/pipeline/corrections";
+import { describeTiming, type PaymentPlan } from "@/lib/pipeline/rules/payment";
+import { POLICY, ROUTES, type RouteKey } from "@/lib/policy";
 import { formatINR } from "@/lib/util/money";
 import { cn } from "@/lib/utils";
 
@@ -73,6 +76,7 @@ export function DecisionPanel({ run, actions, onChanged, canAct = true }: { run:
         </div>
       )}
 
+      {run.decision === "APPROVED" && run.meta?.paymentIfApproved && <PaymentStrip p={run.meta.paymentIfApproved} due={run.meta.paymentDueIfApproved ?? null} />}
       {open && <ReviewControls run={run} onChanged={onChanged} />}
       {canAct && run.status === "failed" && run.reviewState !== "resolved" && <RetryControl runId={run.id} />}
       {!canAct && (
@@ -89,7 +93,9 @@ export function DecisionPanel({ run, actions, onChanged, canAct = true }: { run:
               {new Date(a.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })} · <span className="text-foreground">{a.actor}</span> ·{" "}
               {a.action === "confirm_po"
                 ? `confirmed ${String(a.payload?.poNumber)}`
-                : a.action === "retry"
+                : a.action === "correct"
+                  ? `corrected the reading (${((a.payload?.corrections as Correction[] | undefined) ?? []).map(describeCorrection).join("; ")})`
+                  : a.action === "retry"
                   ? `retried as run ${String(a.payload?.newRunId)}`
                   : `${a.action.replace("_", " ")}${a.payload?.overrodePoBalance ? " (overrode PO balance)" : ""}`}
               {a.note ? ` — “${a.note}”` : ""}
@@ -104,13 +110,14 @@ export function DecisionPanel({ run, actions, onChanged, canAct = true }: { run:
 function ReviewControls({ run, onChanged }: { run: RunView; onChanged: () => void }) {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  const [correcting, setCorrecting] = useState(false);
   const route = (run.route as RouteKey | null) ?? "ap_reviewer";
   const actor = `${ROUTES[route].owner} (${ROUTES[route].label})`;
   const inferred = (run.checks ?? []).find((c: CheckView) => c.code === "PO_INFERRED");
   const suggested = inferred?.evidence?.suggested as string | undefined;
   const bank = (run.checks ?? []).find((c) => c.code === "BANK_DETAILS_CHANGED");
 
-  async function act(action: string, extra: Record<string, unknown> = {}) {
+  async function act(action: string, extra: Record<string, unknown> = {}): Promise<boolean> {
     setBusy(action);
     try {
       const send = (more: Record<string, unknown> = {}) =>
@@ -124,16 +131,18 @@ function ReviewControls({ run, onChanged }: { run: RunView; onChanged: () => voi
       if (!res.ok && body.code === "PO_EXCEEDED") {
         // Approving would bill past what's left on the PO — make the reviewer confirm it explicitly.
         const ok = window.confirm(`This approval goes over the PO:\n\n${body.error}\n\nApprove anyway? The override is recorded in the audit trail.`);
-        if (!ok) return;
+        if (!ok) return false;
         res = await send({ force: true });
         body = await res.json();
       }
       if (!res.ok) throw new Error(body.error ?? "Failed");
-      toast.success(action === "confirm_po" ? `Confirmed ${extra.poNumber} — re-checking` : "Saved");
+      toast.success(action === "confirm_po" ? `Confirmed ${extra.poNumber} — re-checking` : action === "correct" ? "Correction saved — re-checking" : "Saved");
       setNote("");
       onChanged();
+      return true;
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
+      return false;
     } finally {
       setBusy(null);
     }
@@ -159,7 +168,92 @@ function ReviewControls({ run, onChanged }: { run: RunView; onChanged: () => voi
         <Button variant="outline" disabled={!!busy || !note.trim()} onClick={() => act("approve")}>Approve anyway</Button>
         <Button variant="outline" disabled={!!busy || !note.trim()} onClick={() => act("reject")}>Reject</Button>
         <Button variant="ghost" disabled={!!busy} onClick={() => act("request_info")}>Mark: waiting for vendor</Button>
+        {run.extracted && (
+          <Button variant="ghost" disabled={!!busy} onClick={() => setCorrecting((v) => !v)}>
+            <PencilLine className="size-4" /> {correcting ? "Close correction" : "Correct the reading"}
+          </Button>
+        )}
       </div>
+      {correcting && run.extracted && (
+        <CorrectReading
+          run={run}
+          busy={busy === "correct"}
+          onSubmit={(corrections) => act("correct", { corrections }).then((ok) => ok && setCorrecting(false))}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Reviewer edits values the AI misread; every check then runs again on the corrected reading (no new AI call). */
+function CorrectReading({ run, busy, onSubmit }: { run: RunView; busy: boolean; onSubmit: (c: CorrectionInput[]) => void }) {
+  const ex = run.extracted!;
+  const initial: Record<string, string> = {};
+  for (const f of HEADER_FIELDS) initial[f.field] = ex[f.field] == null ? "" : String(ex[f.field]);
+  ex.line_items.forEach((l, i) => LINE_FIELDS.forEach((f) => (initial[`line_items.${i}.${f.field}`] = l[f.field] == null ? "" : String(l[f.field]))));
+  const [values, setValues] = useState(initial);
+  const changed = Object.keys(values).filter((k) => values[k].trim() !== initial[k].trim());
+  const field = (path: string, label: string, type = "text") => (
+    <label key={path} className="block text-[11.5px] text-muted-foreground">
+      {label}
+      <Input
+        type={type}
+        inputMode={type === "number" ? "decimal" : undefined}
+        value={values[path]}
+        onChange={(e) => setValues((v) => ({ ...v, [path]: e.target.value }))}
+        className={cn("mt-0.5 h-8 text-[13px] text-foreground", values[path].trim() !== initial[path].trim() && "border-primary ring-1 ring-primary/40")}
+      />
+    </label>
+  );
+  return (
+    <div className="mt-3 rounded-lg border border-dashed p-3">
+      <p className="mb-2 text-[12.5px] text-muted-foreground">
+        Fix any value the AI read wrongly (compare with the document on the left). Every check runs again on the corrected values; the AI is not called again and the change is recorded in the audit trail.
+      </p>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{HEADER_FIELDS.map((f) => field(f.field, f.label, f.type === "number" ? "number" : f.type === "date" ? "date" : "text"))}</div>
+      {ex.line_items.length > 0 && (
+        <div className="mt-3 space-y-1.5">
+          <div className="text-[12px] font-medium">Line items</div>
+          {ex.line_items.slice(0, 15).map((l, i) => (
+            <div key={i} className="grid grid-cols-[minmax(0,1fr)_repeat(3,minmax(0,5.5rem))] items-end gap-2">
+              <div className="truncate pb-1.5 text-[12.5px]" title={l.description}>{i + 1}. {l.description}</div>
+              {LINE_FIELDS.map((f) => field(`line_items.${i}.${f.field}`, f.label, "number"))}
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="mt-3 flex items-center gap-3">
+        <Button disabled={busy || !changed.length} onClick={() => onSubmit(changed.map((path) => ({ path, value: values[path] })))}>
+          {busy ? <Loader2 className="size-4 animate-spin" /> : <RotateCcw className="size-4" />} Save {changed.length || ""} correction{changed.length === 1 ? "" : "s"} and re-check
+        </Button>
+        <span className="text-[12px] text-muted-foreground">{changed.length ? changed.length + " changed" : "No changes yet"}</span>
+      </div>
+    </div>
+  );
+}
+
+function PaymentStrip({ p, due }: { p: PaymentPlan; due: string | null }) {
+  return (
+    <div className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border text-[12.5px] sm:grid-cols-4">
+      <Cell label="Invoice total" value={formatINR(p.gross)} />
+      <Cell label={p.tds ? `TDS withheld (${p.tdsRatePct}%)` : "TDS"} value={p.tds ? `− ${formatINR(p.tds)}` : "Not applicable"} hint={p.tdsCategory ?? undefined} />
+      <Cell label="Paid to vendor" value={formatINR(p.net)} strong />
+      <Cell label="Payment date" value={due ?? p.dueOn ?? "—"} hint={describeTiming(p).replace(/^./, (c) => c.toUpperCase())} />
+      {p.msmeCapped && (
+        <div className="col-span-full bg-background px-3 py-1.5 text-muted-foreground">
+          MSME rule applied: paid within {POLICY.msmeMaxPaymentDays} days instead of the vendor&apos;s {p.vendorTermsDays}-day terms.
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Cell({ label, value, hint, strong }: { label: string; value: string; hint?: string; strong?: boolean }) {
+  return (
+    <div className="bg-background px-3 py-2">
+      <div className="text-[11px] text-muted-foreground">{label}</div>
+      <div className={cn("tabular", strong ? "text-[15px] font-semibold" : "font-medium")}>{value}</div>
+      {hint && <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{hint}</div>}
     </div>
   );
 }

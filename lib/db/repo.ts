@@ -1,6 +1,6 @@
 import "server-only";
 import { and, asc, desc, eq, gte, inArray, lt, ne, sql } from "drizzle-orm";
-import { BUYER, GOODS_RECEIPTS, PO_LINES, PURCHASE_ORDERS, VENDORS } from "@/data/reference";
+import { BUYER, GOODS_RECEIPTS, PO_LINES, PURCHASE_ORDERS, VENDORS, withTaxProfile } from "@/data/reference";
 import type { LedgerInvoice, PoConsumption, ReferenceData } from "@/lib/domain";
 import { getDb, schema } from "./client";
 
@@ -31,7 +31,7 @@ export async function loadReference(workspaceId: string = MAIN_WORKSPACE): Promi
   ]);
   return {
     buyer: BUYER,
-    vendors: v.map((x) => ({ ...x, aliases: x.aliases ?? [] })),
+    vendors: v.map((x) => withTaxProfile({ ...x, aliases: x.aliases ?? [], status: x.status as "active" | "blocked" })),
     purchaseOrders: po,
     poLines: pl.map(({ id: _id, ...rest }) => rest),
     receipts: gr.map(({ id: _id, ...rest }) => rest),

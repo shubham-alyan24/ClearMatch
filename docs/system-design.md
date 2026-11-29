@@ -29,8 +29,8 @@ The goal is not "OCR an invoice". It's a process that decides correctly on the r
 | 4 | Vendor | Code | Match vendor master by GSTIN, else normalised name + aliases; blocked → reject |
 | 5 | PO & receipt | Code | Normalise PO ref (`PO 2026/0150` → `PO-2026-0150`); if none, score the vendor's open POs (amount fit 50%, wording 35%, timing 15%) and *suggest*; line match: price vs PO (+2%), qty vs **what's left on the PO** (cumulative across invoices) and vs goods received (3-way for goods, 2-way for services) |
 | 6 | Risk | Code | Duplicates: same file; same vendor + normalised number (`EVG/2026/0087` ≡ `EVG-2026-87`); same amount + same period (review) vs same amount, different period (recurring — fine). Bank account/IFSC vs master |
-| 7 | Decide | Code | any reject → REJECTED · any review → NEEDS REVIEW (highest-priority owner) · else APPROVED |
-| 8 | Act | AI + Code | Post to ledger (approved / in review / rejected), reduce PO balance, schedule payment (invoice date + vendor terms), route, draft vendor email (AI, from rule facts; template fallback) |
+| 7 | Decide | Code | any reject → REJECTED · any review → NEEDS REVIEW (highest-priority owner) · else APPROVED — unless the total is at or above the ₹10 lakh sign-off limit (→ finance controller) |
+| 8 | Act | AI + Code | Post to ledger (approved / in review / rejected), reduce PO balance, schedule payment (total − TDS at the vendor's rate on the pre-GST value; invoice date + vendor terms, capped at 45 days for micro/small MSME vendors), route, draft vendor email (AI, from rule facts; template fallback) |
 
 ## 4. Architecture
 
@@ -70,6 +70,7 @@ Every run also shows what a **basic 3-check automation** (PO exists · total wit
 - **Budget reservation:** an invoice waiting in review reserves its quantity on the PO (only against a PO the vendor cited or a reviewer confirmed, never a merely suggested one); rejecting it releases the budget. Two pending invoices cannot both claim the same balance.
 - **Re-check before posting:** right before an approval is written, the PO-balance and duplicate rules run again against the ledger as it is now. If another invoice used the balance in the meantime, the invoice is held instead of posted. True serialisation would need a database lock; this narrows the window to milliseconds.
 - **Reviewer overrides are explicit:** approving something that exceeds what is left on the PO is refused unless the reviewer confirms, and the override is recorded in the audit trail.
+- **Reviewer corrections:** a reviewer can fix a value the AI misread. The corrected reading goes back through stages 3–8 (no new AI call); corrected values are exempt from the grounding check because a person confirmed them, and every change is logged old → new.
 - **Stuck runs:** a run with no activity for 6 minutes (for example, the server hit its time limit) is handed to a person with a Retry button. A run that did not finish can never be approved.
 
 ## 8. Public sandbox and real-world robustness
@@ -94,5 +95,5 @@ Email-in (forward-to address), ERP/accounting export (payment file using master 
 
 ## 11. Proof it works
 
-- `npm test` — 35 tests: golden replay of all 14 invoices, budget reservation, and the real-world validation rules.
+- `npm test` — 46 tests: golden replay of all 14 invoices, budget reservation, the real-world validation rules, reviewer corrections, TDS / MSME payment and the approval limit.
 - `npm run eval` — all 8 inbox scenarios pass end-to-end with real AI; extraction 104/104 key fields correct.

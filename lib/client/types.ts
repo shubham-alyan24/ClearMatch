@@ -1,3 +1,5 @@
+import type { Correction } from "@/lib/pipeline/corrections";
+import type { PaymentPlan } from "@/lib/pipeline/rules/payment";
 // Shapes of the API payloads as the UI reads them.
 import type { Extracted } from "@/lib/extraction/types";
 
@@ -45,6 +47,10 @@ export interface RunView {
     readMeta?: { method: string; model: string; ms: number; tokens: number; cached: boolean };
     poSource?: string | null;
     policyVersion?: string;
+    paymentIfApproved?: PaymentPlan;
+    paymentDueIfApproved?: string | null;
+    corrections?: Correction[];
+    rerunFrom?: "validate" | "vendor";
   } | null;
   error: string | null;
 }
