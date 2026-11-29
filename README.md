@@ -17,6 +17,65 @@ Built for the Zamp AI Solutions Analyst case study (PS-1, invoice processing).
 | **Records** | Vendor master, POs (billed vs ordered), goods receipts, AP ledger · export ledger to Excel · *Reset my workspace* |
 | **How it works** | Process map, the policy table ("operating procedure"), assumptions |
 
+## How it works
+
+**System overview.** One Next.js app on Vercel, Postgres on Neon, AI on Groq. All free tiers.
+
+```mermaid
+flowchart LR
+  subgraph BR["Browser (any visitor)"]
+    UI["Next.js pages<br/>Process · Run view · Dashboard<br/>Review queue · Records"]
+  end
+  subgraph VC["Vercel (free tier): one Next.js app"]
+    PX["proxy.ts<br/>gives each browser a<br/>private workspace cookie"]
+    API["API routes<br/>/api/runs · /api/runs/:id<br/>/review · /export · /payments"]
+    PIPE["Pipeline, runs in the background<br/>8 stages: AI reads, rules decide"]
+  end
+  subgraph GQ["Groq (free tier)"]
+    TXT["gpt-oss-120b → 20b → qwen<br/>reads text PDFs"]
+    VIS["qwen3.8-27b vision<br/>reads scans and photos"]
+    WR["gpt-oss-20b<br/>drafts vendor emails"]
+  end
+  subgraph DB["Neon Postgres (free tier)"]
+    REF[("Reference data, shared, read-only<br/>vendors · POs · goods receipts")]
+    LED[("AP ledger, per workspace<br/>invoices · PO consumption")]
+    AUD[("Audit trail<br/>runs · stage events · files<br/>reviewer actions · AI reading cache")]
+  end
+  UI -- "upload / reviewer action" --> PX --> API
+  UI -. "poll every 0.6 s" .-> API
+  API -- "start run, reply at once" --> PIPE
+  PIPE --> TXT & VIS & WR
+  REF --> PIPE
+  PIPE <--> LED
+  PIPE --> AUD
+  API <--> AUD
+```
+
+**What happens to an invoice.** The AI only reads (stage 2). Every decision comes from rules (stages 3–7), and people own the exceptions.
+
+```mermaid
+flowchart TD
+  F["Invoice file<br/>PDF · scan · photo"] --> S1["1 Receive<br/>SHA-256 fingerprint<br/>text layer? hidden text?"]
+  S1 --> S2["2 Read (AI)<br/>fills a fixed form: vendor, GSTIN,<br/>number, date, lines, tax, total, bank"]
+  S2 --> X[/"Extracted fields"/]
+  X --> S3["3 Validate<br/>maths · GSTIN check digit · GST type<br/>every key value present in the PDF"]
+  S3 --> S4["4 Vendor<br/>match the vendor master"]
+  S4 --> S5["5 PO and receipt<br/>price · quantity left on the PO · goods received"]
+  S5 --> S6["6 Risk<br/>duplicates · bank details"]
+  S6 --> C[/"Checks, each: pass · info · review · reject"/]
+  C --> S7{"7 Decide"}
+  S7 -- "any reject" --> RJ["REJECTED<br/>nothing posted"]
+  S7 -- "any review" --> RV["NEEDS REVIEW<br/>payment on hold, routed to an owner"]
+  S7 -- "all pass, below ₹10 lakh" --> OK["APPROVED"]
+  OK --> A1["8 Act<br/>post to ledger · use PO balance<br/>pay total − TDS by the due date"]
+  RV --> A2["8 Act<br/>reserve PO quantity · draft vendor email"]
+  RV -. "reviewer confirms PO or corrects a value" .-> S3
+  REF[("Vendors · POs · receipts")] -.-> S4 & S5
+  LG[("Ledger: earlier invoices")] -.-> S5 & S6
+```
+
+More diagrams (one invoice end to end, data model) are in [docs/system-design.md](docs/system-design.md#4-architecture).
+
 ## Scenarios
 
 | # | Invoice | Expected |

@@ -34,17 +34,121 @@ The goal is not "OCR an invoice". It's a process that decides correctly on the r
 
 ## 4. Architecture
 
-```
-Browser (Next.js UI) ──upload──► POST /api/runs ─► store file, create run ─► after(): pipeline
-     ▲                                                                       │  Groq (read)
-     └── polls GET /api/runs/:id (600 ms) ◄── stage events saved as they finish ◄┘  Postgres (Neon)
+### 4.1 System overview
+
+```mermaid
+flowchart LR
+  subgraph BR["Browser (any visitor)"]
+    UI["Next.js pages<br/>Process · Run view · Dashboard<br/>Review queue · Records"]
+  end
+  subgraph VC["Vercel (free tier): one Next.js app"]
+    PX["proxy.ts<br/>gives each browser a<br/>private workspace cookie"]
+    API["API routes<br/>/api/runs · /api/runs/:id<br/>/review · /export · /payments"]
+    PIPE["Pipeline, runs in the background<br/>8 stages: AI reads, rules decide"]
+  end
+  subgraph GQ["Groq (free tier)"]
+    TXT["gpt-oss-120b → 20b → qwen<br/>reads text PDFs"]
+    VIS["qwen3.8-27b vision<br/>reads scans and photos"]
+    WR["gpt-oss-20b<br/>drafts vendor emails"]
+  end
+  subgraph DB["Neon Postgres (free tier)"]
+    REF[("Reference data, shared, read-only<br/>vendors · POs · goods receipts")]
+    LED[("AP ledger, per workspace<br/>invoices · PO consumption")]
+    AUD[("Audit trail<br/>runs · stage events · files<br/>reviewer actions · AI reading cache")]
+  end
+  UI -- "upload / reviewer action" --> PX --> API
+  UI -. "poll every 0.6 s" .-> API
+  API -- "start run, reply at once" --> PIPE
+  PIPE --> TXT & VIS & WR
+  REF --> PIPE
+  PIPE <--> LED
+  PIPE --> AUD
+  API <--> AUD
 ```
 
 - One Next.js codebase (UI + API) on Vercel's free tier; Neon Postgres free tier; Groq free tier. Total cost: ₹0.
 - The pipeline runs server-side after the upload returns; each stage writes an event row. The browser polls, so the live view survives refreshes and closed tabs, and any run can be replayed later from the dashboard.
 - Locally the same code runs on PGlite (embedded Postgres) so development needs no accounts.
 
-**Data model:** `vendors`, `purchase_orders`, `po_lines`, `goods_receipts` (reference data) · `invoices` (AP ledger) + `po_consumption` (which invoice consumed which PO line) · `runs`, `run_events`, `run_files`, `review_actions` (audit trail) · `extraction_cache`.
+### 4.2 One invoice, end to end
+
+```mermaid
+sequenceDiagram
+  actor U as AP user
+  participant B as Browser
+  participant A as API (Vercel)
+  participant P as Pipeline (background)
+  participant G as Groq AI
+  participant D as Postgres
+  U->>B: Drop an invoice PDF
+  B->>A: POST /api/runs with the file
+  A->>D: Check usage limits, save file, create run
+  A-->>B: Run id, in about a second
+  A-)P: Start the pipeline after replying
+  loop Every 0.6 s until the run finishes
+    B->>A: GET /api/runs/:id
+    A->>D: Read run and stage events
+    A-->>B: Stages finished so far
+  end
+  P->>D: Stage 1 Receive: fingerprint, text layer or scan
+  P->>G: Stage 2 Read: fill the invoice form (strict JSON)
+  G-->>P: Extracted fields
+  P->>D: Stages 3 to 6: read vendors, POs, receipts, earlier invoices
+  P->>P: Stage 7 Decide, by rules only
+  P->>D: Stage 8 Act: final re-check, post to ledger, use or reserve PO balance
+  opt Not approved
+    P->>G: Draft a reply to the vendor from the rule findings
+  end
+  P->>D: Run completed: decision, reasons, audit
+  Note over P,D: Every stage saves its own event row the moment it finishes
+  U->>B: Reviewer confirms PO, corrects a value, approves or rejects
+  B->>A: POST /api/runs/:id/review
+  A->>D: Record the reviewer action
+  A-)P: Re-run stages 3 to 8 or 4 to 8, reusing the AI reading
+```
+
+### 4.3 How the data changes, stage by stage
+
+```mermaid
+flowchart TD
+  F["Invoice file<br/>PDF · scan · photo"] --> S1["1 Receive<br/>SHA-256 fingerprint<br/>text layer? hidden text?"]
+  S1 --> S2["2 Read (AI)<br/>fills a fixed form: vendor, GSTIN,<br/>number, date, lines, tax, total, bank"]
+  S2 --> X[/"Extracted fields"/]
+  X --> S3["3 Validate<br/>maths · GSTIN check digit · GST type<br/>every key value present in the PDF"]
+  S3 --> S4["4 Vendor<br/>match the vendor master"]
+  S4 --> S5["5 PO and receipt<br/>price · quantity left on the PO · goods received"]
+  S5 --> S6["6 Risk<br/>duplicates · bank details"]
+  S6 --> C[/"Checks, each: pass · info · review · reject"/]
+  C --> S7{"7 Decide"}
+  S7 -- "any reject" --> RJ["REJECTED<br/>nothing posted"]
+  S7 -- "any review" --> RV["NEEDS REVIEW<br/>payment on hold, routed to an owner"]
+  S7 -- "all pass, below ₹10 lakh" --> OK["APPROVED"]
+  OK --> A1["8 Act<br/>post to ledger · use PO balance<br/>pay total − TDS by the due date"]
+  RV --> A2["8 Act<br/>reserve PO quantity · draft vendor email"]
+  RV -. "reviewer confirms PO or corrects a value" .-> S3
+  REF[("Vendors · POs · receipts")] -.-> S4 & S5
+  LG[("Ledger: earlier invoices")] -.-> S5 & S6
+```
+
+### 4.4 Data model
+
+```mermaid
+erDiagram
+  VENDORS ||--o{ PURCHASE_ORDERS : "receives"
+  PURCHASE_ORDERS ||--|{ PO_LINES : "has"
+  PO_LINES ||--o{ GOODS_RECEIPTS : "received as"
+  PO_LINES ||--o{ PO_CONSUMPTION : "billed or reserved by"
+  VENDORS ||--o{ INVOICES : "bills"
+  INVOICES ||--o{ PO_CONSUMPTION : "uses"
+  WORKSPACES ||--o{ RUNS : "owns"
+  WORKSPACES ||--o{ INVOICES : "owns"
+  RUNS ||--o| INVOICES : "posts"
+  RUNS ||--|{ RUN_EVENTS : "one per stage"
+  RUNS ||--|| RUN_FILES : "original file"
+  RUNS ||--o{ REVIEW_ACTIONS : "human decisions"
+```
+
+**Data model:** `vendors`, `purchase_orders`, `po_lines`, `goods_receipts` (reference data, shared) · `invoices` (AP ledger) + `po_consumption` (which invoice consumed or reserved which PO line), per workspace · `runs`, `run_events`, `run_files`, `review_actions` (audit trail) · `extraction_cache` (AI readings by file fingerprint) · `workspaces`, `usage_events` (sandbox and limits).
 
 ## 5. AI: where, why, and the guardrails
 
