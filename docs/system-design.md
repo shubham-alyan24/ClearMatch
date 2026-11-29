@@ -71,6 +71,8 @@ Every run also shows what a **basic 3-check automation** (PO exists · total wit
 - **Re-check before posting:** right before an approval is written, the PO-balance and duplicate rules run again against the ledger as it is now. If another invoice used the balance in the meantime, the invoice is held instead of posted. True serialisation would need a database lock; this narrows the window to milliseconds.
 - **Reviewer overrides are explicit:** approving something that exceeds what is left on the PO is refused unless the reviewer confirms, and the override is recorded in the audit trail.
 - **Reviewer corrections:** a reviewer can fix a value the AI misread. The corrected reading goes back through stages 3–8 (no new AI call); corrected values are exempt from the grounding check because a person confirmed them, and every change is logged old → new.
+- **Stop payment:** an approved invoice can be pulled back until its payment date; it returns to review, keeps its PO reservation, and a later automatic re-check cannot release it (a `PAYMENT_STOPPED` hold stays until a person approves).
+- **One account, two vendors:** if the bank account on an invoice belongs to a different vendor in the master, the payment is held for the finance controller (payment diversion or a fake vendor).
 - **Stuck runs:** a run with no activity for 6 minutes (for example, the server hit its time limit) is handed to a person with a Retry button. A run that did not finish can never be approved.
 
 ## 8. Public sandbox and real-world robustness
@@ -95,5 +97,5 @@ Email-in (forward-to address), ERP/accounting export (payment file using master 
 
 ## 11. Proof it works
 
-- `npm test` — 46 tests: golden replay of all 14 invoices, budget reservation, the real-world validation rules, reviewer corrections, TDS / MSME payment and the approval limit.
+- `npm test` — 49 tests: golden replay of all 14 invoices, budget reservation, the real-world validation rules, reviewer corrections, TDS / MSME payment and the approval limit.
 - `npm run eval` — all 8 inbox scenarios pass end-to-end with real AI; extraction 104/104 key fields correct.

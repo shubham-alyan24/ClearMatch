@@ -25,6 +25,8 @@ export const POLICY = {
   autoApproveLimitInr: 1_000_000,
   /** Micro and small (MSME) vendors must be paid within this many days (MSMED Act s.15; Income-tax s.43B(h)). */
   msmeMaxPaymentDays: 45,
+  /** Exceptions should be decided within this many hours (review-queue SLA). */
+  reviewSlaHours: 48,
 } as const;
 
 export type RouteKey = "finance_controller" | "ap_reviewer" | "buyer" | "vendor_onboarding" | "request_info";
@@ -45,7 +47,7 @@ export const POLICY_TABLE: { check: string; pass: string; review: string; reject
   { check: "Quantity vs PO balance and goods received", pass: "Within what's left on the PO and received", review: "Over-billed (ask for credit note / revised invoice)", reject: "—" },
   { check: "PO reference", pass: "Cited, open, same vendor", review: "Missing (suggest PO, one-click confirm), closed, or another vendor's PO", reject: "—" },
   { check: "Vendor", pass: `GSTIN match, or name match ≥ ${POLICY.vendorAutoMatch}`, review: "Weak name match or unknown vendor (onboarding)", reject: "Vendor blocked" },
-  { check: "Bank details", pass: "Same as vendor master (or none printed)", review: "Different account → payment hold; verify by phone on file", reject: "—" },
+  { check: "Bank details", pass: "Same as vendor master (or none printed)", review: "Different account → payment hold; verify by phone on file. Account that belongs to another vendor → finance controller", reject: "—" },
   { check: "Duplicates", pass: "No match in ledger", review: "Same vendor + amount + period, different number", reject: "Same vendor + same normalised invoice number, or same file" },
   { check: "Required fields and dates", pass: "Present and plausible", review: `Missing, future-dated or older than ${POLICY.maxInvoiceAgeDays} days`, reject: "—" },
   { check: "Approval limit", pass: `Clean invoice below ₹${POLICY.autoApproveLimitInr.toLocaleString("en-IN")} → paid automatically`, review: `₹${POLICY.autoApproveLimitInr.toLocaleString("en-IN")} or more → finance controller signs off`, reject: "—" },

@@ -203,6 +203,7 @@ export default function Dashboard() {
           </div>
         </section>
 
+        <div className="min-w-0 space-y-5">
         <aside className="rounded-xl border bg-card">
           <div className="flex items-center justify-between border-b px-4 py-3">
             <h2 className="font-semibold">Review queue</h2>
@@ -226,7 +227,80 @@ export default function Dashboard() {
             )}
           </ul>
         </aside>
+        <PaymentsDue />
+        </div>
       </div>
     </div>
+  );
+}
+
+interface PaymentsView {
+  today: string;
+  buckets: { key: string; label: string; count: number; gross: number; tds: number; net: number }[];
+  totals: { count: number; gross: number; tds: number; net: number };
+  paidCount: number;
+  next: { runId: string | null; vendor: string; invoiceNumber: string; dueOn: string; inDays: number; net: number; tds: number; msme: string | null }[];
+}
+
+/** Cash view: approved invoices waiting for their payment date, net of TDS. */
+function PaymentsDue() {
+  const { data } = usePoll<PaymentsView>("/api/payments", 10_000);
+  return (
+    <section className="rounded-xl border bg-card">
+      <div className="border-b px-4 py-3">
+        <h2 className="font-semibold">Payments due</h2>
+        <p className="text-[12px] text-muted-foreground">Approved invoices by payment date, after TDS</p>
+      </div>
+      {!data ? (
+        <p className="px-4 py-6 text-center text-sm text-muted-foreground">Loading…</p>
+      ) : !data.totals.count ? (
+        <p className="px-4 py-6 text-center text-sm text-muted-foreground">Nothing scheduled.</p>
+      ) : (
+        <>
+          <table className="w-full text-[12.5px]">
+            <thead>
+              <tr className="text-left text-[11px] text-muted-foreground">
+                <th className="px-4 pt-2 pb-1 font-normal">When</th>
+                <th className="pt-2 pb-1 text-right font-normal">Invoices</th>
+                <th className="px-4 pt-2 pb-1 text-right font-normal">To vendors</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.buckets.map((b) => (
+                <tr key={b.key} className={cn(!b.count && "text-muted-foreground")}>
+                  <td className="px-4 py-1">{b.label}</td>
+                  <td className="py-1 text-right tabular">{b.count}</td>
+                  <td className="px-4 py-1 text-right tabular">{b.count ? formatINR(b.net, { whole: true }) : "—"}</td>
+                </tr>
+              ))}
+              <tr className="border-t font-medium">
+                <td className="px-4 py-1.5">Total</td>
+                <td className="py-1.5 text-right tabular">{data.totals.count}</td>
+                <td className="px-4 py-1.5 text-right tabular">{formatINR(data.totals.net, { whole: true })}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p className="px-4 pb-2 text-[11.5px] text-muted-foreground">
+            Invoices {formatINR(data.totals.gross, { whole: true })} − TDS {formatINR(data.totals.tds, { whole: true })} withheld for the government.
+          </p>
+          <ul className="divide-y border-t">
+            {data.next.map((p) => (
+              <li key={`${p.runId}-${p.invoiceNumber}`}>
+                <Link href={p.runId ? `/runs/${p.runId}` : "/records"} className="flex items-center gap-2 px-4 py-2 text-[12.5px] hover:bg-muted/50">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">{p.vendor}</span>
+                    <span className="text-[11.5px] text-muted-foreground">
+                      {p.dueOn} · in {p.inDays} day{p.inDays === 1 ? "" : "s"}
+                      {p.msme ? ` · MSME (${p.msme})` : ""}
+                    </span>
+                  </span>
+                  <span className="tabular">{formatINR(p.net, { whole: true })}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }

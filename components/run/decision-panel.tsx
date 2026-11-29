@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Ban, CheckCircle2, Copy, Loader2, Mail, PencilLine, RotateCcw, ShieldAlert, UserCheck } from "lucide-react";
+import { AlertTriangle, Ban, CheckCircle2, Copy, Loader2, Mail, OctagonX, PencilLine, RotateCcw, ShieldAlert, UserCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -77,6 +77,7 @@ export function DecisionPanel({ run, actions, onChanged, canAct = true }: { run:
       )}
 
       {run.decision === "APPROVED" && run.meta?.paymentIfApproved && <PaymentStrip p={run.meta.paymentIfApproved} due={run.meta.paymentDueIfApproved ?? null} />}
+      {canAct && run.decision === "APPROVED" && run.status === "completed" && <StopPayment run={run} onChanged={onChanged} />}
       {open && <ReviewControls run={run} onChanged={onChanged} />}
       {canAct && run.status === "failed" && run.reviewState !== "resolved" && <RetryControl runId={run.id} />}
       {!canAct && (
@@ -93,7 +94,9 @@ export function DecisionPanel({ run, actions, onChanged, canAct = true }: { run:
               {new Date(a.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })} · <span className="text-foreground">{a.actor}</span> ·{" "}
               {a.action === "confirm_po"
                 ? `confirmed ${String(a.payload?.poNumber)}`
-                : a.action === "correct"
+                : a.action === "stop_payment"
+                  ? "stopped the payment and sent the invoice back to review"
+                  : a.action === "correct"
                   ? `corrected the reading (${((a.payload?.corrections as Correction[] | undefined) ?? []).map(describeCorrection).join("; ")})`
                   : a.action === "retry"
                   ? `retried as run ${String(a.payload?.newRunId)}`
@@ -227,6 +230,57 @@ function CorrectReading({ run, busy, onSubmit }: { run: RunView; busy: boolean; 
           {busy ? <Loader2 className="size-4 animate-spin" /> : <RotateCcw className="size-4" />} Save {changed.length || ""} correction{changed.length === 1 ? "" : "s"} and re-check
         </Button>
         <span className="text-[12px] text-muted-foreground">{changed.length ? changed.length + " changed" : "No changes yet"}</span>
+      </div>
+    </div>
+  );
+}
+
+/** Pull an approved invoice back before the payment run (goods returned, dispute, fraud alert). */
+function StopPayment({ run, onChanged }: { run: RunView; onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const due = run.meta?.paymentDueIfApproved ?? null;
+  async function stop() {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/runs/${run.id}/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "stop_payment", note, actor: "AP reviewer" }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error ?? "Failed");
+      toast.success("Payment stopped — the invoice is back in review");
+      setOpen(false);
+      setNote("");
+      onChanged();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!open) {
+    return (
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-[12.5px] text-muted-foreground">
+        <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
+          <OctagonX className="size-3.5" /> Stop payment
+        </Button>
+        <span>Possible until the payment date{due ? ` (${due})` : ""} — e.g. goods returned, a dispute or a fraud alert.</span>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-4 rounded-lg border bg-background p-3.5">
+      <div className="mb-2 text-[13px] font-medium">Stop this payment and send the invoice back to review</div>
+      <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Reason (required, goes in the audit trail) — e.g. 4 chairs returned damaged" className="min-h-16 bg-background text-[13px]" />
+      <p className="mt-1.5 text-[12px] text-muted-foreground">Nothing is paid until a person approves it again. The PO quantity stays reserved, and a later re-check can&apos;t release it on its own.</p>
+      <div className="mt-2 flex gap-2">
+        <Button variant="destructive" disabled={busy || !note.trim()} onClick={stop}>
+          {busy ? <Loader2 className="size-4 animate-spin" /> : <OctagonX className="size-4" />} Stop payment
+        </Button>
+        <Button variant="ghost" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
       </div>
     </div>
   );

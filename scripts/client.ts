@@ -26,6 +26,8 @@ export interface RunResponse {
     id: string;
     status: string;
     decision: string | null;
+    decidedBy?: string | null;
+    reviewState?: string | null;
     headline: string | null;
     checks: { code: string; outcome: string; message: string }[] | null;
     extracted: Record<string, unknown> | null;

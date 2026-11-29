@@ -140,7 +140,7 @@ export function runPoMatch(ctx: RunContext): StageOutput {
 export function runRisk(ctx: RunContext): StageOutput {
   const ex = ctx.extracted!;
   const key = vendorKey(ctx.vendor ?? null, ex);
-  const checks = [...duplicateChecks(ex, key, ctx.ref, ctx.file.hash, ctx.runId), ...bankChecks(ex, ctx.vendor ?? null)];
+  const checks = [...duplicateChecks(ex, key, ctx.ref, ctx.file.hash, ctx.runId), ...bankChecks(ex, ctx.vendor ?? null, ctx.ref.vendors)];
   const bad = issues(checks);
   return {
     status: stageStatusFromChecks(checks),

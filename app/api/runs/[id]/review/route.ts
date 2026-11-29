@@ -6,7 +6,7 @@ import { currentWorkspaceId } from "@/lib/server/workspace";
 
 export const maxDuration = 300;
 
-const ACTIONS: ReviewAction[] = ["approve", "reject", "request_info", "confirm_po", "correct"];
+const ACTIONS: ReviewAction[] = ["approve", "reject", "request_info", "confirm_po", "correct", "stop_payment"];
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;

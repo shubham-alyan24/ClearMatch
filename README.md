@@ -12,7 +12,7 @@ Built for the Zamp AI Solutions Analyst case study (PS-1, invoice processing).
 |---|---|
 | **Process invoice** | Upload one invoice or a batch of up to 10, or run one of the demo-inbox scenarios |
 | **Run view** (`/runs/:id`) | Live 8-stage tracker with evidence per stage, the decision with reasons, a "basic automation would have…" comparison, reviewer actions and the drafted vendor email |
-| **Dashboard** | KPIs, decision mix, every run, and the review queue · export runs to Excel |
+| **Dashboard** | KPIs, decision mix, every run, the review queue and payments due · export runs to Excel |
 | **Review queue** | Exceptions grouped by owner (finance controller, AP reviewer, buyer, onboarding) |
 | **Records** | Vendor master, POs (billed vs ordered), goods receipts, AP ledger · export ledger to Excel · *Reset my workspace* |
 | **How it works** | Process map, the policy table ("operating procedure"), assumptions |
@@ -41,6 +41,10 @@ All companies, GSTINs and bank accounts are fictional.
 - **Payment the way Indian AP pays.** TDS is withheld at the vendor's rate (from the vendor master) on the value before GST, and the vendor is paid the net amount. Registered micro and small (MSME) vendors are always paid within 45 days, whatever their terms.
 - **Approval limit.** A clean invoice of ₹10 lakh or more still goes to the finance controller for sign-off.
 - **Batch upload.** Drop up to 10 invoices at once; they are processed one after another, with a live list of decisions.
+- **Stop payment.** An approved invoice can be pulled back before its payment date (goods returned, a dispute, a fraud alert). It goes back to review with its PO quantity still reserved, and only a person can release it again.
+- **Payments due.** The dashboard shows approved invoices by payment date (next 7 days, 8–14, 15–28, later), net of TDS — the cash view for the finance team.
+- **Review ageing.** The review queue shows how long each exception has waited, oldest first, against a 2-day target.
+- **One bank account, two vendors.** An invoice asking for payment into an account that belongs to a different vendor in the master is held for the finance controller.
 - **Excel export.** The AP ledger (taxable value, GST, TDS, net payable, due date) and the run history download as CSV for Excel, Tally or an ERP import.
 
 ## Public sandbox

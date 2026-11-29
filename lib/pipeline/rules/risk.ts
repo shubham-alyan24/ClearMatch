@@ -56,10 +56,24 @@ export function duplicateChecks(ex: Extracted, vendorKey: string, ref: Reference
   return checks;
 }
 
-export function bankChecks(ex: Extracted, vendor: Vendor | null): Check[] {
+export function bankChecks(ex: Extracted, vendor: Vendor | null, allVendors: Vendor[] = []): Check[] {
   const account = digitsOnly(ex.bank_account_number);
   const ifsc = normalizeIfsc(ex.bank_ifsc);
-  if (!vendor) return [];
+  // The account printed on the invoice belongs to a DIFFERENT vendor in the master: a classic sign of
+  // payment diversion or a fake/duplicate vendor (one bank account behind two supplier names).
+  const owner = account ? allVendors.find((v) => v.id !== vendor?.id && digitsOnly(v.bankAccount) === account) : undefined;
+  const ownerCheck: Check[] = owner
+    ? [check({
+        code: "BANK_ACCOUNT_OF_OTHER_VENDOR",
+        outcome: "review",
+        route: "finance_controller",
+        label: "Bank account owner",
+        message: `The bank account on this invoice (${maskAccount(account)}) belongs to ${owner.legalName} (${owner.id}) in the vendor master, not to ${vendor?.legalName ?? ex.vendor_name ?? "this vendor"}. One account behind two supplier names is a fraud signal (payment diversion or a fake vendor). Payment held for the finance controller.`,
+        atRisk: ex.total ?? 0,
+        evidence: { account: maskAccount(account), belongsTo: owner.id },
+      })]
+    : [];
+  if (!vendor) return ownerCheck;
   if (!account && !ifsc) {
     return [check({ code: "NO_BANK_DETAILS", outcome: "info", label: "Bank details", message: `No bank details printed — payment goes to the account on file (${vendor.bankName} ${maskAccount(vendor.bankAccount)}).` })];
   }
@@ -78,7 +92,7 @@ export function bankChecks(ex: Extracted, vendor: Vendor | null): Check[] {
         master: { bank: vendor.bankName, account: maskAccount(vendor.bankAccount), ifsc: vendor.bankIfsc },
         phoneOnFile: vendor.phone,
       },
-    })];
+    }), ...ownerCheck];
   }
   return [check({ code: "BANK_MATCH", outcome: "pass", label: "Bank details", message: `Bank account ${maskAccount(account)} (IFSC ${ifsc}) matches the vendor master.` })];
 }

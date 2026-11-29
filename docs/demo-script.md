@@ -50,6 +50,8 @@ Reset first, then: Apex (happy) → Bluecrest (split PO) → Kaveri (scanned, co
 - **AI misread something?** Open inbox #7 (Bluecrest, number and date missing) → **Correct the reading** → type `BFW/1290/26-27` and `2026-11-26` → Save. Stages 3–8 re-run on the corrected values (no new AI call) → approved; the audit trail shows blank → value.
 - **Batch:** Process → Choose files → pick several PDFs → a live list of decisions, one after another.
 - **Excel:** Dashboard → Export runs; Records → Export ledger (taxable value, GST, TDS, net payable, due date).
+- **Stop payment:** open an approved run (e.g. Apex #1) → **Stop payment** → reason "4 toner cartridges returned damaged" → it's back in review, off the payment schedule, and only a person can release it.
+- **Payments due:** Dashboard → right column: next 4 weeks of payments, net of TDS. The review queue shows how long each exception has waited.
 - **Approval limit:** How it works → policy table: a clean invoice of ₹10 lakh or more still goes to the finance controller.
 - Records tab → show PO-2026-0150 at 60/100 billed.
 - If asked about "tax embedded vs separated": run inbox #6 (Apex, GST-inclusive). Stage 3 shows 531 incl. GST → 450 before GST, then the PO matches. "Compared raw, every line would look 18% over the PO. We detect it from the arithmetic, not from the AI's say-so."

@@ -22,7 +22,7 @@ const VENDOR_FACING: Record<string, string> = {
   PO_MISSING: "ask them to confirm the purchase order number for this invoice",
   NOT_AN_INVOICE: "explain that the document received is not a tax invoice and ask them to send the tax invoice",
 };
-const NEVER_EMAIL = new Set(["BANK_DETAILS_CHANGED", "INSTRUCTION_TEXT", "VENDOR_BLOCKED", "VENDOR_UNKNOWN", "VENDOR_UNCERTAIN", "VENDOR_GSTIN_MISMATCH"]);
+const NEVER_EMAIL = new Set(["BANK_DETAILS_CHANGED", "BANK_ACCOUNT_OF_OTHER_VENDOR", "INSTRUCTION_TEXT", "VENDOR_BLOCKED", "VENDOR_UNKNOWN", "VENDOR_UNCERTAIN", "VENDOR_GSTIN_MISMATCH"]);
 
 const EmailSchema = z.object({ subject: z.string(), body: z.string() });
 const EMAIL_JSON_SCHEMA = {

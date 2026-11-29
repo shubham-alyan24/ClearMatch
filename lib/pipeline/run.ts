@@ -47,6 +47,8 @@ interface RunMeta {
   corrections?: Correction[];
   /** Which stage the latest reviewer-triggered re-run started from. */
   rerunFrom?: "validate" | "vendor";
+  /** A person stopped the payment of an approved invoice; only a person can release it again. */
+  paymentStopped?: { by: string; note: string; at: string };
 }
 
 /** Re-run the balance and duplicate rules against the ledger as it is right now. */
@@ -109,7 +111,7 @@ async function act(ctx: RunContext): Promise<{ out: StageOutput; email: VendorEm
         ? `Recorded as 'in review': it reserves its quantity on ${ctx.po.poNumber} (so no other invoice can claim it) and a re-sent copy is caught as a duplicate.`
         : "Recorded as 'in review' so a re-sent copy is caught as a duplicate.",
     );
-    if (ctx.checks.some((c) => c.code === "BANK_DETAILS_CHANGED" || c.code === "INSTRUCTION_TEXT")) {
+    if (ctx.checks.some((c) => c.code === "BANK_DETAILS_CHANGED" || c.code === "BANK_ACCOUNT_OF_OTHER_VENDOR" || c.code === "INSTRUCTION_TEXT")) {
       actions.push("No email to the contacts printed on this invoice. Verification task: call the vendor on the number in the vendor master.");
     }
   } else {
@@ -291,7 +293,7 @@ async function rerunFrom(runId: string, from: "validate" | "vendor", opts: { poN
       inspection,
       readMeta: prevMeta.readMeta,
       extracted: ExtractedSchema.parse(run.extracted),
-      checks: priorChecks,
+      checks: [...priorChecks, ...(prevMeta.paymentStopped ? [stoppedCheck(prevMeta.paymentStopped)] : [])],
       overrides: poNumber ? { poNumber } : undefined,
       corrections: prevMeta.corrections,
     };
@@ -302,6 +304,18 @@ async function rerunFrom(runId: string, from: "validate" | "vendor", opts: { poN
   } catch (err) {
     await failRun(runId, err);
   }
+}
+
+/** Keeps a stopped payment on hold through any later re-check: the rules can't release what a person stopped. */
+function stoppedCheck(s: NonNullable<RunMeta["paymentStopped"]>): Check {
+  return {
+    code: "PAYMENT_STOPPED",
+    stage: "decide",
+    outcome: "review",
+    route: "ap_reviewer",
+    label: "Payment stopped",
+    message: `Payment was stopped by ${s.by}: "${s.note}". Only a person can release it.`,
+  };
 }
 
 async function failRun(runId: string, err: unknown) {
@@ -320,7 +334,7 @@ async function failRun(runId: string, err: unknown) {
 }
 
 // ── reviewer actions ──
-export type ReviewAction = "approve" | "reject" | "request_info" | "confirm_po" | "correct";
+export type ReviewAction = "approve" | "reject" | "request_info" | "confirm_po" | "correct" | "stop_payment";
 
 /** Which PO lines an approval would push past what's left (other approved + pending invoices excluded from "left"). */
 async function overageIfApproved(run: RunRow, plan: PoConsumption[]): Promise<string[]> {
@@ -339,12 +353,41 @@ async function overageIfApproved(run: RunRow, plan: PoConsumption[]): Promise<st
   return problems;
 }
 
+/**
+ * Stop the payment of an approved invoice before the payment run (e.g. goods returned, a dispute, a fraud
+ * alert). The invoice goes back to review with its PO quantity still reserved; once the payment date has
+ * passed the money has gone out, so the answer is a debit note / recovery instead.
+ */
+async function stopPayment(run: RunRow, opts: { note: string | null; actor: string }): Promise<{ ok: boolean; error?: string }> {
+  if (run.decision !== "APPROVED" || run.status !== "completed") return { ok: false, error: "Only an approved invoice has a payment to stop." };
+  const note = opts.note?.trim();
+  if (!note) return { ok: false, error: "Give the reason for stopping the payment (it goes in the audit trail)." };
+  const meta = (run.meta ?? {}) as RunMeta;
+  const due = meta.paymentDueIfApproved ?? null;
+  if (due && due < todayIso()) {
+    return { ok: false, error: `The payment was due on ${due} and has gone out in that payment run. Raise a debit note or recovery with the vendor instead.` };
+  }
+  await addReviewAction({ runId: run.id, action: "stop_payment", note, actor: opts.actor });
+  // Back to 'in review': it keeps reserving its PO quantity (so nothing else can claim it) and stays a duplicate guard.
+  await setLedgerStatus(run.id, "in_review", null, meta.poSource === "inferred" ? [] : (meta.planIfApproved ?? []));
+  await updateRun(run.id, {
+    decision: "NEEDS_REVIEW",
+    decidedBy: "reviewer",
+    reviewState: "open",
+    route: "ap_reviewer",
+    headline: `Payment stopped by ${opts.actor}: ${note}. Back in review — approve, correct or reject it.`,
+    meta: { ...meta, routeOwner: ROUTES.ap_reviewer.owner, paymentStopped: { by: opts.actor, note, at: new Date().toISOString() } },
+  });
+  return { ok: true };
+}
+
 export async function applyReview(
   run: RunRow,
   action: ReviewAction,
   opts: { note: string | null; poNumber?: string; actor: string; force?: boolean; corrections?: CorrectionInput[] },
 ): Promise<{ ok: boolean; error?: string; code?: string; rerun?: "po" | "correction" }> {
   if (run.status === "running" || run.status === "queued") return { ok: false, error: "Run is still in progress" };
+  if (action === "stop_payment") return stopPayment(run, opts);
   if (run.decision !== "NEEDS_REVIEW" || run.reviewState === "resolved") return { ok: false, error: "This run is not waiting for review" };
   if (run.status === "failed" && (action === "approve" || action === "confirm_po")) {
     return { ok: false, error: "Processing didn't finish for this invoice — use Retry first (nothing can be approved without a complete check)." };
